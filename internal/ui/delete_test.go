@@ -53,30 +53,50 @@ func deleteModel(t *testing.T) (Model, *fakeDeleter) {
 
 func TestDeleteMessageForMeAndEveryone(t *testing.T) {
 	m, fd := deleteModel(t)
-	m, _ = keys(t, m, "v", "d") // own recent message
+	// dd on your own recent message deletes it for everyone
+	m, _ = keys(t, m, "v", "d")
 	v := stripANSI(m.View())
-	if m.confirm == nil || !strings.Contains(v, "Delete this message?") || !strings.Contains(v, "e for everyone") {
+	if m.confirm == nil || !strings.Contains(v, "Delete this message for everyone?") || !strings.Contains(v, "m only for you") {
 		t.Fatalf("confirm not shown:\n%s", v)
 	}
-	m, cmds := keys(t, m, "e")
+	m, cmds := keys(t, m, "d")
 	m = drain(t, m, tea.Batch(cmds...))
 	if len(fd.did) != 1 || fd.did[0] != "all:mine" || m.notice != "Deleted for everyone" {
 		t.Fatalf("did %v notice %q", fd.did, m.notice)
 	}
+	// d then m: only for you
+	m, cmds = keys(t, m, "d", "m")
+	m = drain(t, m, tea.Batch(cmds...))
+	if len(fd.did) != 2 || fd.did[1] != "me:mine" || m.notice != "Deleted for you" {
+		t.Fatalf("did %v notice %q", fd.did, m.notice)
+	}
 
-	// someone else's message: only "for me" is offered, and e does nothing
+	// someone else's message: only "for you", and e does nothing
 	m, _ = keys(t, m, "k", "d")
-	if strings.Contains(stripANSI(m.View()), "e for everyone") {
-		t.Fatal("'for everyone' offered on someone else's message")
+	if v := stripANSI(m.View()); !strings.Contains(v, "Delete this message for you?") || strings.Contains(v, "everyone") {
+		t.Fatalf("someone else's message:\n%s", v)
 	}
 	m, _ = keys(t, m, "e")
-	if len(fd.did) != 1 || m.notice != "Not deleted" {
+	if len(fd.did) != 2 || m.notice != "Not deleted" {
 		t.Fatalf("e on someone else's message: did %v notice %q", fd.did, m.notice)
 	}
-	m, _ = keys(t, m, "d")
-	m, cmd := press(t, m, tea.KeyEnter)
-	drain(t, m, cmd)
-	if len(fd.did) != 2 || fd.did[1] != "me:old" {
+	m, cmds = keys(t, m, "d", "d")
+	drain(t, m, tea.Batch(cmds...))
+	if len(fd.did) != 3 || fd.did[2] != "me:old" {
+		t.Fatalf("did %v", fd.did)
+	}
+}
+
+func TestDeleteInYourOwnChatIsForYou(t *testing.T) {
+	m, fd := deleteModel(t)
+	m.selfChat = true
+	m, _ = keys(t, m, "v", "d") // your own recent message, in your own chat
+	if v := stripANSI(m.View()); !strings.Contains(v, "Delete this message for you?") || strings.Contains(v, "everyone") {
+		t.Fatalf("confirm:\n%s", v)
+	}
+	m, cmds := keys(t, m, "d")
+	drain(t, m, tea.Batch(cmds...))
+	if len(fd.did) != 1 || fd.did[0] != "me:mine" {
 		t.Fatalf("did %v", fd.did)
 	}
 }

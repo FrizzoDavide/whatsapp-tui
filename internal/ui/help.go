@@ -108,7 +108,7 @@ var helpSections = []struct {
 		{"f", "forward (space picks several)"},
 		{"y", "copy text / image"},
 		{"s", "save (download) media"},
-		{"d", "delete: enter for me, e for everyone"},
+		{"dd", "delete for everyone (d m: only for you; in your own chat, for you)"},
 		{"space", "view photo/sticker/GIF full screen, play video/voice note"},
 		{"o", "open media, or the message's link"},
 		{"R", "retry a message that failed"},

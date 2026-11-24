@@ -39,12 +39,12 @@ func TestVisualRangeBulkActions(t *testing.T) {
 	if len(fw.calls) != 2 || !strings.HasPrefix(fw.calls[0], "m2>") || !strings.HasPrefix(fw.calls[1], "m3>") {
 		t.Fatalf("forwarded %v", fw.calls)
 	}
-	// d then enter: both deleted for you
+	// dd: one of them isn't yours, so both are deleted for you
 	m, _ = keys(t, m, "v", "V", "k", "d")
-	if !strings.Contains(ansi.Strip(m.renderCommandLine()), "Delete these 2 messages?") {
+	if !strings.Contains(ansi.Strip(m.renderCommandLine()), "Delete these 2 messages for you?") {
 		t.Fatalf("confirm %q", ansi.Strip(m.renderCommandLine()))
 	}
-	m, cmds = keys(t, m, "enter")
+	m, cmds = keys(t, m, "d")
 	runCmds(cmds...)
 	if strings.Join(del.did, ",") != "me:m2,me:m3" {
 		t.Fatalf("deleted %v", del.did)

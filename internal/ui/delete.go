@@ -17,7 +17,7 @@ type Deleter interface {
 	DeleteChat(ctx context.Context, chat string) error
 }
 
-// confirmDelete asks before deleting (d, then enter).
+// confirmDelete asks before deleting (d, then d or enter).
 type confirmDelete struct {
 	msg  *messages.Message      // deleting a message
 	msgs []messages.Message     // or several (a visual-mode range)
@@ -48,41 +48,31 @@ func (m *Model) askDeleteChat(c *messages.Conversation) {
 	m.confirm = &confirmDelete{chat: c}
 }
 
+// deleteForAll reports whether the confirm offers deleting for everyone: the
+// messages are all yours and recent enough, and the chat isn't your own (where
+// everyone is just you).
+func (m Model) deleteForAll(c *confirmDelete) bool {
+	if m.selfChat {
+		return false
+	}
+	if len(c.msgs) > 0 {
+		return allDeletableForEveryone(c.msgs)
+	}
+	return c.msg != nil && messages.CanDeleteForEveryone(*c.msg)
+}
+
+// handleConfirm answers the delete question. Like vim's dd, d again (or
+// enter) deletes the usual way: for everyone when that's possible, for you
+// otherwise. m deletes for you only, e for everyone.
 func (m Model) handleConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	c, d := m.confirm, m.deleter
 	m.confirm = nil
-	run := func(label string, f func(ctx context.Context) error) tea.Cmd {
-		return m.action(label, func(ctx context.Context) (string, error) { return "", f(ctx) })
-	}
-	switch key := msg.String(); {
-	case len(c.msgs) > 0 && (key == "enter" || (key == "e" && allDeletableForEveryone(c.msgs))):
-		sel, forAll := c.msgs, key == "e"
-		label := fmt.Sprintf("Deleted %d messages for you", len(sel))
-		if forAll {
-			label = fmt.Sprintf("Deleted %d messages for everyone", len(sel))
+	key := msg.String()
+	if c.chat != nil {
+		if key != "enter" {
+			m.notice, m.noticeErr = "Not deleted", false // any other key cancels
+			return m, nil
 		}
-		if m.mode == modeVisual {
-			m.exitVisual()
-		}
-		return m, run(label, func(ctx context.Context) error {
-			for _, x := range sel {
-				f := d.DeleteForMe
-				if forAll {
-					f = d.DeleteForEveryone
-				}
-				if err := f(ctx, x); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	case c.msg != nil && key == "enter":
-		sel := *c.msg
-		return m, run("Deleted for you", func(ctx context.Context) error { return d.DeleteForMe(ctx, sel) })
-	case c.msg != nil && key == "e" && messages.CanDeleteForEveryone(*c.msg):
-		sel := *c.msg
-		return m, run("Deleted for everyone", func(ctx context.Context) error { return d.DeleteForEveryone(ctx, sel) })
-	case c.chat != nil && key == "enter":
 		jid := c.chat.JID
 		return m, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -90,8 +80,43 @@ func (m Model) handleConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return chatDeletedMsg{jid: jid, err: d.DeleteChat(ctx, jid)}
 		}
 	}
-	m.notice, m.noticeErr = "Not deleted", false // any other key cancels
-	return m, nil
+	canAll := m.deleteForAll(c)
+	var forAll bool
+	switch {
+	case key == "d" || key == "enter":
+		forAll = canAll
+	case key == "m":
+	case key == "e" && canAll:
+		forAll = true
+	default:
+		m.notice, m.noticeErr = "Not deleted", false // any other key cancels
+		return m, nil
+	}
+	sel := c.msgs
+	if c.msg != nil {
+		sel = []messages.Message{*c.msg}
+	}
+	f, label := d.DeleteForMe, "Deleted for you"
+	if forAll {
+		f, label = d.DeleteForEveryone, "Deleted for everyone"
+	}
+	if len(sel) > 1 {
+		label = fmt.Sprintf("Deleted %d messages for you", len(sel))
+		if forAll {
+			label = fmt.Sprintf("Deleted %d messages for everyone", len(sel))
+		}
+	}
+	if len(c.msgs) > 0 && m.mode == modeVisual {
+		m.exitVisual()
+	}
+	return m, m.action(label, func(ctx context.Context) (string, error) {
+		for _, x := range sel {
+			if err := f(ctx, x); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	})
 }
 
 func (m Model) applyChatDeleted(r chatDeletedMsg) (tea.Model, tea.Cmd) {
@@ -114,18 +139,14 @@ func (m Model) renderConfirm() string {
 		return styleErr.Render(fmt.Sprintf("Delete chat “%s” and its messages on all your devices?", chatName(c.chat))) +
 			styleDim.Render("  enter delete · esc cancel")
 	}
+	what := "this message"
 	if len(c.msgs) > 0 {
-		q := styleErr.Render(fmt.Sprintf("Delete these %d messages?", len(c.msgs))) + styleDim.Render("  enter for me")
-		if allDeletableForEveryone(c.msgs) {
-			q += styleDim.Render(" · e for everyone")
-		}
-		return q + styleDim.Render(" · esc cancel")
+		what = fmt.Sprintf("these %d messages", len(c.msgs))
 	}
-	q := styleErr.Render("Delete this message?") + styleDim.Render("  enter for me")
-	if messages.CanDeleteForEveryone(*c.msg) {
-		q += styleDim.Render(" · e for everyone")
+	if m.deleteForAll(c) {
+		return styleErr.Render("Delete "+what+" for everyone?") + styleDim.Render("  d delete · m only for you · esc cancel")
 	}
-	return q + styleDim.Render(" · esc cancel")
+	return styleErr.Render("Delete "+what+" for you?") + styleDim.Render("  d delete · esc cancel")
 }
 
 // allDeletableForEveryone reports whether every message can still be

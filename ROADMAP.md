@@ -253,3 +253,9 @@ Results (before → after):
       embeddings table is dropped and the database vacuumed on the next
       start; the old config keys are ignored. `T` still makes a task from
       a message, worded by you.
+
+## Small changes (2026-11-24)
+
+- [x] `dd` on a selected message deletes it for everyone, like vim (`d m`
+      only for you); someone else's message, an old one, or anything in
+      your own chat is deleted for you.

@@ -700,7 +700,7 @@ Added: ☐ call mom #family  (today 18:00 · Inbox · #14)
     </div>
     <div class="feat">
       <h3>Edit, forward, copy, save, delete</h3>
-      <p><kbd>e</kbd> edits your message (first 15 minutes), <kbd>f</kbd> forwards to one or several chats, <kbd>y</kbd> copies text or the picture, <kbd>s</kbd> saves media to Downloads, <kbd>d</kbd> deletes for you or (<kbd>e</kbd>) for everyone. <kbd>R</kbd> retries a message that didn't send.</p>
+      <p><kbd>e</kbd> edits your message (first 15 minutes), <kbd>f</kbd> forwards to one or several chats, <kbd>y</kbd> copies text or the picture, <kbd>s</kbd> saves media to Downloads, <kbd>d</kbd><kbd>d</kbd> deletes for everyone, like vim (<kbd>d</kbd> <kbd>m</kbd> only for you; someone else's message, or one in your own chat, is deleted for you). <kbd>R</kbd> retries a message that didn't send.</p>
     </div>
     <div class="feat">
       <h3>Several at once</h3>
@@ -1841,7 +1841,7 @@ download_path   = <span class="s">~/Downloads</span></pre></div>
     ["write", "esc", "back to normal mode (what you wrote stays as a draft)"],
     ["visual", "enter", "reply"], ["visual", "p", "reply privately (groups)"], ["visual", "r", "react: 1–6, x removes, + or a name for any emoji"],
     ["visual", "w", "who reacted"], ["visual", "i", "message info: who read it, when; who's still waiting (on a poll: who voted for what)"], ["visual", "e", "edit your message (first 15 minutes)"], ["visual", "f", "forward (space picks several chats)"],
-    ["visual", "y", "copy the text or picture"], ["visual", "s", "save media to Downloads"], ["visual", "d", "delete: enter for you, e for everyone"],
+    ["visual", "y", "copy the text or picture"], ["visual", "s", "save media to Downloads"], ["visual", "dd", "delete for everyone (d m: only for you)"],
     ["visual", "space", "view full screen, play a voice note or video"], ["visual", "o", "open in its app, or open the message's link"],
     ["visual", "V", "select several: then y copy, f forward, d delete, s save"], ["visual", "R", "retry a message that didn't send"], ["visual", "P", "pin for everyone, 7 days (again: unpin)"],
     ["visual", "F1", "every action for what's selected, by name"],

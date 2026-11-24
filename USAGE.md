@@ -139,7 +139,7 @@ you're at the bottom). Move with `j` `k`, `gg` (oldest) and `G` (newest), then:
 | `f` | forward: type to filter chats, `space` picks several, `enter` sends |
 | `y` | copy the text and/or image |
 | `s` | save (download) to your download folder |
-| `d` | delete: `enter` for you, `e` for everyone (your messages, up to ~2½ days old) |
+| `dd` | delete, like vim: for everyone when you can (your messages, up to ~2½ days old), otherwise for you. `d` then `m` deletes only for you. In your own chat it's always for you. |
 | `space` | view the photo, sticker or GIF full screen; play a voice note; open a video in mpv |
 | `o` | open the photo/file in its app, or the message's link |
 | `V` | select several: `j`/`k` extend, then `y` copies them as a transcript, `f` forwards them all, `d` deletes them, `s` saves their media; `V` or `esc` ends |
@@ -281,7 +281,7 @@ open them, so they can't be opened here, but you see that they came.
 When someone deletes a message for everyone after it reached you, it stays
 readable here, marked "🚫 deleted by <name>" with a faded border (your own
 show "🚫 you deleted this for everyone"). Only **delete for me** (`d` then
-`enter`) removes a message from this app. Messages deleted before this
+`m`, or `dd` on someone else's message) removes a message from this app. Messages deleted before this
 version only kept the "This message was deleted" note.
 
 ## Going through your chats
