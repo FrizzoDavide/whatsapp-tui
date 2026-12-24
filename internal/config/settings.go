@@ -228,6 +228,10 @@ func GetHomeDir() string {
 // ExpandPath expands a leading "~" and environment variables.
 func ExpandPath(p string) string {
 	p = os.ExpandEnv(strings.TrimSpace(p))
+	// An empty obsidian_dir disables mirroring. filepath.Clean would turn it into ".".
+	if p == "" {
+		return ""
+	}
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		p = filepath.Join(GetHomeDir(), strings.TrimPrefix(p, "~"))
 	}
