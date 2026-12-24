@@ -452,6 +452,9 @@ func (m Model) choosePalette(beside bool) (tea.Model, tea.Cmd) {
 // showChatInList moves the list's cursor to c, switching between inbox
 // and archive if needed, so the sidebar shows where you are.
 func (m *Model) showChatInList(c *messages.Conversation) {
+	if m.sidebarHidden(c) {
+		return
+	}
 	if c.LastMsgTime > 0 && c.IsArchived != m.archive && m.filter == "" {
 		m.toggleArchive()
 	}

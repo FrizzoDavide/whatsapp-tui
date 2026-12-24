@@ -60,12 +60,16 @@ type Keymap struct {
 
 type Ui struct {
 	ChatSidebarWidth int
-	QrCompact        bool
-	Theme            string // rose-pine, rose-pine-moon or rose-pine-dawn
-	PaintBackground  bool   // fill the screen with the theme background
-	Images           string // auto, kitty, blocks or off
-	Avatars          bool   // show profile pictures (kitty only)
-	Mouse            bool   // click a chat to open it, wheel to scroll
+
+	SidebarShowChannels      bool
+	SidebarShowPersonalSpace bool
+
+	QrCompact       bool
+	Theme           string // rose-pine, rose-pine-moon or rose-pine-dawn
+	PaintBackground bool   // fill the screen with the theme background
+	Images          string // auto, kitty, blocks or off
+	Avatars         bool   // show profile pictures (kitty only)
+	Mouse           bool   // click a chat to open it, wheel to scroll
 	// HighlightOpacity: how solid highlights, bubbles and the status bar are
 	// over a see-through terminal (0..1; 1 = solid). kitty only.
 	HighlightOpacity float64
@@ -126,6 +130,10 @@ var Config = IniFile{
 	},
 	&Ui{
 		ChatSidebarWidth: 38,
+
+		SidebarShowChannels:      true,
+		SidebarShowPersonalSpace: true,
+
 		QrCompact:        false,
 		Theme:            "rose-pine",
 		PaintBackground:  false,

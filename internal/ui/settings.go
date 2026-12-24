@@ -138,6 +138,28 @@ func settingsList() []setting {
 				m.restyle()
 				return m, nil, nil
 			}},
+		{group: "Appearance", label: "Channels in sidebar", help: "show WhatsApp channels in the chat list",
+			values: onOffChoices,
+			get:    func(m Model) string { return onOff(!m.hideChannels) },
+			set: func(m Model, v string) (Model, tea.Cmd, error) {
+				if err := saveUI("sidebar_show_channels", fmt.Sprint(v == "on")); err != nil {
+					return m, nil, err
+				}
+				config.Config.Ui.SidebarShowChannels = v == "on"
+				m.setSidebarVisibility(v != "on", m.hidePersonalSpace)
+				return m, nil, nil
+			}},
+		{group: "Appearance", label: "Personal space in sidebar", help: "show Today, lists, notebooks and Saved in the chat list",
+			values: onOffChoices,
+			get:    func(m Model) string { return onOff(!m.hidePersonalSpace) },
+			set: func(m Model, v string) (Model, tea.Cmd, error) {
+				if err := saveUI("sidebar_show_personal_space", fmt.Sprint(v == "on")); err != nil {
+					return m, nil, err
+				}
+				config.Config.Ui.SidebarShowPersonalSpace = v == "on"
+				m.setSidebarVisibility(m.hideChannels, v != "on")
+				return m, nil, nil
+			}},
 		{group: "Appearance", label: "Paint the theme background", help: "off keeps your terminal's own background (and its transparency)",
 			values: onOffChoices,
 			get:    func(m Model) string { return onOff(m.bgSeq != "") },
@@ -258,6 +280,16 @@ func nonEmpty(s, def string) string {
 		return def
 	}
 	return s
+}
+
+func (m *Model) setSidebarVisibility(hideChannels, hidePersonalSpace bool) {
+	c, onArchiveRow := m.itemAt(m.cursor)
+	var selected string
+	if c != nil {
+		selected = c.JID
+	}
+	m.hideChannels, m.hidePersonalSpace = hideChannels, hidePersonalSpace
+	m.restoreListCursor(selected, onArchiveRow)
 }
 
 func (m *Model) openSettings() {
