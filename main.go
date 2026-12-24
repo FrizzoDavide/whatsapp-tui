@@ -148,7 +148,11 @@ func run() error {
 	}
 
 	opts := ui.Options{
-		SidebarWidth:    config.Config.Ui.ChatSidebarWidth,
+		SidebarWidth: config.Config.Ui.ChatSidebarWidth,
+
+		HideChannels:      !config.Config.Ui.SidebarShowChannels,
+		HidePersonalSpace: !config.Config.Ui.SidebarShowPersonalSpace,
+
 		Theme:           config.Config.Ui.Theme,
 		PaintBackground: config.Config.Ui.PaintBackground,
 		MessageSpacing:  config.Config.Ui.MessageSpacing,

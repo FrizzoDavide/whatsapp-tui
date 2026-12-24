@@ -51,7 +51,10 @@ const (
 type Model struct {
 	commands chan<- messages.Command
 	sidebarW int
-	bgSeq    string // SGR sequence painting the theme background; empty to keep the terminal's
+
+	hideChannels, hidePersonalSpace bool
+
+	bgSeq string // SGR sequence painting the theme background; empty to keep the terminal's
 
 	width, height int
 	screen        screen
@@ -192,7 +195,10 @@ type Model struct {
 
 // Options configures the UI.
 type Options struct {
-	SidebarWidth    int
+	SidebarWidth int
+
+	HideChannels, HidePersonalSpace bool
+
 	Theme           string // rose-pine, rose-pine-moon or rose-pine-dawn
 	PaintBackground bool   // fill the screen with the theme's base colour
 	MessageSpacing  string // compact, normal, roomy
@@ -273,8 +279,12 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		sidebarWidth = 38
 	}
 	m := Model{
-		commands:    commands,
-		sidebarW:    sidebarWidth,
+		commands: commands,
+		sidebarW: sidebarWidth,
+
+		hideChannels:      opts.HideChannels,
+		hidePersonalSpace: opts.HidePersonalSpace,
+
 		bgSeq:       backgroundSeq(opts.PaintBackground),
 		bubbles:     newBubbleCache(),
 		memo:        &listMemo{},
@@ -396,22 +406,28 @@ func (m *Model) setChats(cs []*messages.Conversation) {
 	sortChats(list)
 	m.chats = list
 	m.listVer++
+	m.restoreListCursor(selected, onArchiveRow)
+	if m.current != nil {
+		for _, c := range m.chats {
+			if c.JID == m.current.JID {
+				m.current = c
+				break
+			}
+		}
+	}
+}
+
+func (m *Model) restoreListCursor(selected string, onArchiveRow bool) {
 	// keep the cursor where it was; start on the newest chat, not the
 	// archive row (enter right after launch opens your latest chat)
 	m.cursor = 0
 	if m.hasArchiveRow() && !onArchiveRow {
 		m.cursor = 1
 	}
-	for i := 0; i < m.listLen(); i++ {
-		if c, _ := m.itemAt(i); c != nil && c.JID == selected {
-			m.cursor = i
-			break
-		}
-	}
-	if m.current != nil {
-		for _, c := range m.chats {
-			if c.JID == m.current.JID {
-				m.current = c
+	if selected != "" {
+		for i, c := range m.visibleChats() {
+			if c.JID == selected {
+				m.cursor += i
 				break
 			}
 		}
@@ -437,13 +453,19 @@ func (m Model) visibleChats() []*messages.Conversation {
 	if m.unreadOnly || m.memo == nil { // unread counts change in place: not cached
 		return m.computeVisible()
 	}
-	key := fmt.Sprintf("%d|%t|%s", m.listVer, m.archive, m.filter)
+	key := fmt.Sprintf("%d|%t|%t|%t|%s", m.listVer, m.archive, m.hideChannels, m.hidePersonalSpace, m.filter)
 	if m.memo.key == key {
 		return m.memo.out
 	}
 	out := m.computeVisible()
 	m.memo.key, m.memo.out = key, out
 	return out
+}
+
+// Keep hidden entries in the underlying chat list for Ctrl+P and open chats.
+func (m Model) sidebarHidden(c *messages.Conversation) bool {
+	return (m.hideChannels && strings.HasSuffix(c.JID, "@newsletter")) ||
+		(m.hidePersonalSpace && isPersonal(c.JID))
 }
 
 func (m Model) computeVisible() []*messages.Conversation {
@@ -455,7 +477,7 @@ func (m Model) computeVisible() []*messages.Conversation {
 	cq := newChatQuery(q, names)
 	out := make([]*messages.Conversation, 0, len(m.chats))
 	for _, c := range m.chats {
-		if c.IsArchived != m.archive || (m.unreadOnly && c.Unread == 0) {
+		if m.sidebarHidden(c) || c.IsArchived != m.archive || (m.unreadOnly && c.Unread == 0) {
 			continue
 		}
 		if q != "" && !cq.matches(c) {
@@ -472,7 +494,7 @@ func (m Model) computeVisible() []*messages.Conversation {
 		}
 		n := 0
 		for _, c := range m.allChats {
-			if seen[c.JID] || n >= maxContactResults || !cq.matches(c) {
+			if seen[c.JID] || m.sidebarHidden(c) || n >= maxContactResults || !cq.matches(c) {
 				continue
 			}
 			if c.LastMsgTime > 0 && !c.IsArchived {
@@ -551,6 +573,9 @@ func (l *lowerNames) of(c *messages.Conversation) string {
 // how many chats in the current list have unread messages.
 func (m Model) chatCounts() (inbox, archived, unread int) {
 	for _, c := range m.chats {
+		if m.sidebarHidden(c) {
+			continue
+		}
 		if c.IsArchived {
 			archived++
 		} else {

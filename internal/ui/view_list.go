@@ -239,7 +239,7 @@ func (m Model) renderArchiveRow(width int, sel bool) string {
 	}
 	archivedUnread, mentioned := 0, false
 	for _, c := range m.chats {
-		if c.IsArchived && c.Unread > 0 {
+		if c.IsArchived && c.Unread > 0 && !m.sidebarHidden(c) {
 			archivedUnread++
 			mentioned = mentioned || c.Mentioned
 		}

@@ -552,7 +552,7 @@ the few marked ↻ apply when the app starts again (`:q!`, then open it).
 
 | Group | Settings |
 |---|---|
-| Appearance | theme (Rosé Pine, Moon, Dawn) · group colours by sender (borders, off) · space between messages (compact, normal, roomy) · bubble borders (rounded ╭, square ┌, thick ┏, double ╔, none) · chat list width · paint the background · mouse · pictures ↻ · profile pictures ↻ · see-through highlights ↻ |
+| Appearance | theme (Rosé Pine, Moon, Dawn) · group colours by sender (borders, off) · space between messages (compact, normal, roomy) · bubble borders (rounded ╭, square ┌, thick ┏, double ╔, none) · chat list width · channels in sidebar · personal space in sidebar · paint the background · mouse · pictures ↻ · profile pictures ↻ · see-through highlights ↻ |
 | Notifications & privacy | notifications (all, popup, sound, off) · private reading |
 | The app | keep running when closed ↻ · downloads folder · media kept on disk · scripts may send ↻ |
 | Search | chats left out of search |
@@ -582,8 +582,15 @@ avatars          = true
 mouse            = true
 highlight_opacity = 0.8        ; kitty: see-through highlights, bubbles and status bar (1 = solid)
 chat_sidebar_width = 38
+sidebar_show_channels = true       ; WhatsApp channels
+sidebar_show_personal_space = true ; Today, Inbox, Notes, Saved and custom lists/notebooks
 qr_compact       = false       ; smaller login QR code
 ```
+
+Turn either sidebar setting off to hide those entries from the chat list,
+including its filter, archive, counts and next-unread navigation. You can
+still open them with `ctrl+p`. Neither setting hides “Message yourself”
+or changes notifications.
 
 ## When something's off
 
