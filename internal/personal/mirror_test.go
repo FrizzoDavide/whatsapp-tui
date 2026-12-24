@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Srindot/whatsapp-tui/internal/config"
 )
 
 func TestTaskLineRoundTrip(t *testing.T) {
@@ -36,6 +38,34 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestDisabledMirrorLeavesWorkingDirectoryAlone(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const doc = "# Project\n\nKeep this paragraph.\n\n- [ ] Buy milk\n"
+	if err := os.WriteFile("README.md", []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := testStore(t)
+	defer s.Close()
+	// Use the same path expansion as startup with an empty obsidian_dir.
+	if err := NewMirror(s, config.ExpandPath("")).Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, "README.md"); got != doc {
+		t.Errorf("disabled mirror rewrote README.md: %q", got)
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("unexpected working directory contents: %v", entries)
+	}
+	if _, ok := s.ListByName("README"); ok {
+		t.Error("disabled mirror imported README.md")
+	}
 }
 
 func TestMirrorBothWays(t *testing.T) {

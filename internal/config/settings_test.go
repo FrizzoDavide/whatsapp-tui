@@ -77,7 +77,12 @@ func TestGetSessionFilePath(t *testing.T) {
 func TestExpandPath(t *testing.T) {
 	home := GetHomeDir()
 	t.Setenv("WTUI_TEST_DIR", "/tmp/x")
+	t.Setenv("WTUI_EMPTY_DIR", "")
 	tests := map[string]string{
+		"":                      "",
+		" \t ":                  "",
+		"$WTUI_EMPTY_DIR":       "",
+		".":                     ".",
 		"~/Downloads":           filepath.Join(home, "Downloads"),
 		"~":                     filepath.Clean(home),
 		"$WTUI_TEST_DIR/pics/":  "/tmp/x/pics",
