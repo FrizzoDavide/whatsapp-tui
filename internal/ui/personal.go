@@ -205,7 +205,7 @@ func (m *Model) openPersonal(c *messages.Conversation) tea.Cmd {
 	m.screen, m.focus = screenChat, paneMessages
 	m.current = c
 	m.msgs, m.pins, m.pinIdx, m.search, m.replyTo, m.editing = nil, nil, 0, nil, nil, nil
-	m.attachments, m.mention, m.chosen = nil, nil, nil
+	m.attachments, m.mention, m.chosen, m.typedNames = nil, nil, nil, false
 	if m.mode == modeVisual {
 		m.mode = modeNormal
 	}
@@ -1020,10 +1020,7 @@ func itemEditText(it personal.Item) string {
 // editPage opens a note page (or a task's notes) in the box, whole.
 func (m Model) editPage(it personal.Item) (tea.Model, tea.Cmd) {
 	m.pv.editID, m.pv.editPage = it.ID, true
-	text := it.Text
-	if it.Body != "" || m.pv.list.Kind == personal.KindNotes {
-		text += "\n" + it.Body
-	}
+	text := m.pageEditText(it)
 	m.compose.SetValue(text)
 	m.mode = modeInsert
 	m.compose.Placeholder = m.personalPlaceholder()
@@ -1031,6 +1028,14 @@ func (m Model) editPage(it personal.Item) (tea.Model, tea.Cmd) {
 	m.fitCompose()
 	m.notice, m.noticeErr = "first line: the title · enter new line · esc (or ctrl+s) saves", false
 	return m, m.compose.Focus()
+}
+
+func (m Model) pageEditText(it personal.Item) string {
+	text := it.Text
+	if it.Body != "" || m.pv.list.Kind == personal.KindNotes {
+		text += "\n" + it.Body
+	}
+	return text
 }
 
 // personalInsertKey handles the box's keys while writing in a list: enter

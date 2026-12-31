@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -119,8 +121,13 @@ type Model struct {
 
 	detach func() // see Options.Detach
 
-	drafts      map[string]string // chat JID -> what you were writing there
+	runProgram func(*exec.Cmd, func()) error // see Options.Run
+	outside    bool                          // another program has the terminal
+	ed         *editorSession                // the text open in your editor, if any
+
+	drafts      map[string]draft // chat JID -> what you were writing there
 	draftStore  DraftStore
+	draftSaver  *draftSaver
 	triage      Triager
 	scheduler   Scheduler
 	scheduled   []messages.Scheduled // pending, soonest first
@@ -177,6 +184,8 @@ type Model struct {
 	members   map[string][]messages.GroupMember // per group; nil entry = loading
 	chosen    []chosenMention                   // members picked into the message being written
 
+	typedNames bool // the box may have @names typed in the editor (see composeMentions)
+
 	privacy         Privacy
 	privacyChecked  bool
 	readReceiptsOff bool // your WhatsApp privacy setting; chats stop at delivered
@@ -192,6 +201,10 @@ type Model struct {
 	qrAttempt int
 	qrTimeout int
 }
+
+// ErrStopping is returned by Options.Run when the app was stopped while the
+// program was open.
+var ErrStopping = errors.New("whatsapp-tui is closing")
 
 // Options configures the UI.
 type Options struct {
@@ -222,6 +235,12 @@ type Options struct {
 	// Detach closes this window and leaves the app running in the
 	// background (q, :q, ctrl+c); nil makes those quit instead.
 	Detach func()
+
+	// Run gives the terminal to another program (nvim, yazi, mpv) until it
+	// ends; the app keeps working behind it. If the app is stopped first,
+	// save is called (when not nil), the program is ended, and Run returns
+	// ErrStopping. It blocks: call it off the UI loop. nil: no programs.
+	Run func(cmd *exec.Cmd, save func()) error
 
 	Notifications string    // all, popup, sound or off
 	Notifier      Notifier  // desktop notifications; nil disables them
@@ -298,8 +317,10 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		mouse:       opts.Mouse,
 		notifyMode:  opts.Notifications,
 		detach:      opts.Detach,
-		drafts:      map[string]string{},
+		runProgram:  opts.Run,
+		drafts:      map[string]draft{},
 		draftStore:  opts.Drafts,
+		draftSaver:  &draftSaver{saved: map[string]draftSaved{}},
 		triage:      opts.Triage,
 		scheduler:   opts.Scheduler,
 		activity:    opts.Activity,
@@ -329,7 +350,9 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		m.clip = systemClipboard{}
 	}
 	if m.draftStore != nil {
-		m.drafts = m.draftStore.Drafts()
+		for jid, text := range m.draftStore.Drafts() {
+			m.drafts[jid] = draft{text: text}
+		}
 	}
 	if m.scheduler != nil {
 		m.scheduled = m.scheduler.ScheduledItems()
@@ -705,7 +728,7 @@ func (m *Model) openChat(c *messages.Conversation) tea.Cmd {
 		m.replyTo = nil
 		m.editing = nil
 		m.attachments = nil
-		m.mention, m.chosen = nil, nil
+		m.mention, m.chosen, m.typedNames = nil, nil, false
 		if m.search != nil && m.mode == modeChatSearch {
 			// a / search was being typed (and another chat clicked)
 			m.mode = modeNormal // its selection was in the other chat
@@ -738,11 +761,10 @@ func (m *Model) openChat(c *messages.Conversation) tea.Cmd {
 	return tea.Batch(m.dispatch("select", c.JID), m.markSeen(), save)
 }
 
-// markSeen marks the open chat read when you're looking at it: it's on
-// screen and the terminal has focus. Called on open, when the chat list
-// changes (a new message arrived) and when the window gets focus back.
+// markSeen marks the open chat read when it is visible and the user has
+// interacted with the focused window.
 func (m *Model) markSeen() tea.Cmd {
-	if m.screen != screenChat || m.current == nil || !m.focused || !m.engaged || m.privateRead || m.openedPrivately ||
+	if m.screen != screenChat || m.current == nil || m.outside || !m.focused || !m.engaged || m.privateRead || m.openedPrivately ||
 		isPersonal(m.current.JID) {
 		return nil
 	}
@@ -799,6 +821,14 @@ func (m *Model) back() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var seen tea.Cmd
 	switch msg := msg.(type) {
+	case outsideDoneMsg:
+		return m.backFromOutside(msg)
+	case tea.KeyMsg, tea.MouseMsg:
+		if m.outside {
+			return m, nil // typed just before the program took over
+		}
+	}
+	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		seen = m.engage()
 	case tea.MouseMsg:
@@ -849,8 +879,8 @@ func (m Model) withImages(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	nm := next.(Model)
 	switch msg.(type) {
-	case videoDoneMsg, pickedFilesMsg:
-		// back from a player or yazi: Bubble Tea restores the screen but
+	case videoDoneMsg, pickedFilesMsg, editorDoneMsg:
+		// back from a player, yazi or the editor: Bubble Tea restores the screen but
 		// leaves the mouse off, so clicks would select text instead
 		if nm.mouse {
 			cmd = tea.Batch(cmd, tea.EnableMouseCellMotion)
@@ -865,6 +895,9 @@ func (m Model) withImages(msg tea.Msg) (tea.Model, tea.Cmd) {
 // loadVisible returns commands loading avatars and media on screen (and one
 // screen above and below, so scrolling finds them ready).
 func (m Model) loadVisible() tea.Cmd {
+	if m.outside {
+		return nil // nothing of ours is on screen
+	}
 	if m.img != nil && m.width > 0 && m.stk != nil {
 		var cmds []tea.Cmd
 		for _, l := range m.stickerLoads() {
@@ -926,7 +959,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.downloadDone()
 		return m.startVideo(msg)
 	case videoDoneMsg:
-		m.img.reset() // the player drew over the screen
+		m.engaged = false // it ends by itself: you may not be looking
+		m.img.reset()     // the player drew over the screen
 		m.refreshMessages(false)
 		if msg.err != nil {
 			m.notice, m.noticeErr = "video: "+msg.err.Error(), true
@@ -958,19 +992,28 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(msg.paths) == 0 {
 			return m, nil // nothing chosen
 		}
+		if m.screen != screenChat || m.current == nil || m.current.JID != msg.jid {
+			m.notice, m.noticeErr = "Chat changed; file selection discarded", true
+			return m, nil
+		}
 		m.lastPickDir = filepath.Dir(msg.paths[0])
-		if m.stk != nil { // "n" in the sticker tray: make stickers/GIFs
-			tab := m.stk.newFor
+		if msg.tab != nil {
 			m.stk = nil
 			m.notice, m.noticeErr = "Converting…", false
-			return m, m.sendNewFromFiles(msg.paths, tab)
+			return m, m.sendNewFromFiles(msg.paths, *msg.tab)
 		}
 		return m, m.loadAttachments(msg.paths)
+	case editorDoneMsg:
+		return m.applyEditor(msg)
 	case attachmentsReadyMsg:
+		if m.screen != screenChat || m.current == nil || m.current.JID != msg.jid {
+			m.notice, m.noticeErr = "Chat changed; attachments discarded", true
+			return m, nil
+		}
 		if msg.err != nil {
 			m.notice, m.noticeErr = msg.err.Error(), true
 		}
-		if len(msg.atts) > 0 && m.current != nil {
+		if len(msg.atts) > 0 {
 			m.addAttachments(msg.atts...)
 			if msg.err == nil {
 				m.notice = ""
@@ -997,6 +1040,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice, m.noticeErr = "Sent", false
 		}
 		return m, nil
+	case draftSaved:
+		m.finishDraft(msg)
+		return m, nil
+	case editDoneMsg:
+		return m.finishEdit(msg)
 	case actionDoneMsg:
 		m.downloadDone()
 		if msg.err != nil {
@@ -1461,6 +1509,9 @@ func (m Model) handleListPane(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMessagesPane(key string) (tea.Model, tea.Cmd) {
+	if key == "ctrl+g" {
+		return m.openEditor()
+	}
 	if m.inPersonal() {
 		return m.handlePersonalKey(key)
 	}
@@ -1493,7 +1544,7 @@ func (m Model) handleMessagesPane(key string) (tea.Model, tea.Cmd) {
 		m.mode = modeInsert
 		return m, tea.Batch(m.compose.Focus(), m.paste())
 	case "a": // attach
-		return m, m.pickFiles()
+		return m.pickFiles(nil)
 	case "s": // stickers & GIFs
 		return m, m.openStickers()
 	case "v":
@@ -1568,6 +1619,8 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.compose, _ = m.compose.Update(k)
 		m.fitCompose()
 		return m, m.updateMentions()
+	case "ctrl+g":
+		return m.openEditor()
 	case "ctrl+v":
 		return m, m.paste()
 	case "ctrl+x":
@@ -1595,10 +1648,10 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.notice, m.noticeErr = "replies aren't available", true
 				return m, nil
 			}
-			text, jids := mentionsForSend(text, m.chosen)
+			text, jids := m.composeMentions(text)
 			a, chat, quoted := m.actions, m.current.JID, *m.replyTo
 			m.compose.SetValue("")
-			m.chosen, m.mention = nil, nil
+			m.chosen, m.mention, m.typedNames = nil, nil, false
 			m.cancelReply()
 			m.fitCompose()
 			m.vp.GotoBottom()
@@ -1612,6 +1665,7 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			cmd := m.sendAttachments(text)
+			m.typedNames = false
 			m.compose.SetValue("")
 			m.fitCompose()
 			m.clearAttachments()
@@ -1624,9 +1678,9 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if text == "" {
 			return m, nil
 		}
-		text, jids := mentionsForSend(text, m.chosen)
+		text, jids := m.composeMentions(text)
 		m.compose.SetValue("")
-		m.chosen, m.mention = nil, nil
+		m.chosen, m.mention, m.typedNames = nil, nil, false
 		m.fitCompose()
 		m.vp.GotoBottom()
 		if (len(jids) > 0 || (isGroup(m.current.JID) && messages.HasMentionAll(text))) && m.mentioner != nil {
@@ -1683,9 +1737,6 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 	case "q", "qa", "quit", "wq", "x":
 		return m, m.leave()
 	case "q!", "qa!", "quit!":
-		if save := m.stashDraft(); save != nil {
-			save() // before the app goes
-		}
 		return m, tea.Quit // stops it, even running in the background
 	case "h", "help":
 		m.showHelp = true
@@ -1725,7 +1776,7 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if len(fields) == 1 {
-			return m, m.pickFiles()
+			return m.pickFiles(nil)
 		}
 		// one path with spaces, or several paths
 		paths := fields[1:]

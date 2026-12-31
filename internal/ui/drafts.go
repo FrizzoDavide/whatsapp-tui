@@ -1,6 +1,12 @@
 package ui
 
-import tea "github.com/charmbracelet/bubbletea"
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
 
 // DraftStore keeps what you were writing in each chat, across restarts;
 // *messages.SessionManager implements it.
@@ -9,35 +15,100 @@ type DraftStore interface {
 	Drafts() map[string]string
 }
 
-// stashDraft keeps what's being written in the open chat (when leaving it,
-// or when the window goes to the background) and saves it in the
-// background. Sending empties the box, which removes the draft.
+type draft struct {
+	text    string
+	request *draftWrite
+}
+
+type draftWrite struct {
+	jid, text string
+	editor    *editorSession
+	order     uint64
+}
+
+type draftSaved struct {
+	write *draftWrite
+	err   error
+}
+
+type draftSaver struct {
+	order uint64
+	mu    sync.Mutex
+	saved map[string]draftSaved
+}
+
+func (s *draftSaver) save(store DraftStore, w *draftWrite) draftSaved {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.saved[w.jid]
+	if last.write == w && last.err == nil {
+		return last
+	}
+	if last.write != nil && last.write.order > w.order {
+		done := draftSaved{write: w}
+		if w.editor != nil {
+			done.err = errors.New("a newer draft superseded this save")
+		}
+		return done
+	}
+	done := draftSaved{write: w}
+	if store != nil && !isPersonal(w.jid) {
+		done.err = store.SaveDraft(w.jid, w.text)
+	} else if w.editor != nil {
+		done.err = errors.New("draft storage is unavailable")
+	}
+	if done.err == nil && w.editor != nil {
+		w.editor.remove()
+	}
+	s.saved[w.jid] = done
+	return done
+}
+
 func (m *Model) stashDraft() tea.Cmd {
 	if m.current == nil {
 		return nil
 	}
 	text := m.compose.Value()
 	if m.editing != nil {
-		text = m.draft // the box holds the message being edited
+		text = m.draft
 	}
-	jid := m.current.JID
-	if m.drafts[jid] == text {
+	return m.saveDraft(m.current.JID, text, nil)
+}
+
+func (m *Model) saveDraft(jid, text string, editor *editorSession) tea.Cmd {
+	d := m.drafts[jid]
+	w := d.request
+	if editor != nil || d.text != text {
+		m.draftSaver.order++
+		w = &draftWrite{jid: jid, text: text, editor: editor, order: m.draftSaver.order}
+		m.drafts[jid] = draft{text: text, request: w}
+	}
+	if w == nil {
 		return nil
 	}
-	if text == "" {
-		delete(m.drafts, jid)
-	} else {
-		m.drafts[jid] = text
+	saver, store := m.draftSaver, m.draftStore
+	return func() tea.Msg { return saver.save(store, w) }
+}
+
+func (m *Model) finishDraft(done draftSaved) {
+	w := done.write
+	if m.drafts[w.jid].request != w && (done.err == nil || w.editor == nil) {
+		return
 	}
-	store := m.draftStore
-	if store == nil || isPersonal(jid) {
-		return nil
-	}
-	return func() tea.Msg {
-		if err := store.SaveDraft(jid, text); err != nil {
-			return actionDoneMsg{err: err}
+	if done.err != nil {
+		m.notice, m.noticeErr = done.err.Error(), true
+		if w.editor != nil {
+			m.notice = fmt.Sprintf("%s · draft save failed: %v", w.editor.path, done.err)
 		}
-		return nil
+		return
+	}
+	if w.text == "" {
+		delete(m.drafts, w.jid)
+	} else {
+		m.drafts[w.jid] = draft{text: w.text}
+	}
+	if w.editor != nil {
+		m.notice, m.noticeErr = "What you wrote is a draft in its chat", false
 	}
 }
 
@@ -46,7 +117,7 @@ func (m *Model) restoreDraft() {
 	if m.current == nil {
 		return
 	}
-	m.compose.SetValue(m.drafts[m.current.JID])
+	m.compose.SetValue(m.drafts[m.current.JID].text)
 	m.compose.CursorEnd()
 	m.fitCompose()
 }
@@ -57,5 +128,5 @@ func (m Model) listDraft(jid string) string {
 	if m.screen == screenChat && m.current != nil && m.current.JID == jid {
 		return ""
 	}
-	return m.drafts[jid]
+	return m.drafts[jid].text
 }

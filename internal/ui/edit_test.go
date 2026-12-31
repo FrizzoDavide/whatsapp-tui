@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"context"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +52,41 @@ func TestEditOwnMessage(t *testing.T) {
 	// what was being typed before comes back
 	if m.editing != nil || m.compose.Value() != "draft" {
 		t.Fatalf("after save: editing %v, compose %q", m.editing, m.compose.Value())
+	}
+}
+
+type failingEditActions struct{ *fakeActions }
+
+func (failingEditActions) EditMessage(context.Context, messages.Message, string, []string) error {
+	return errors.New("edit expired on the server")
+}
+
+func TestEditFailureRestoresSubmittedCorrection(t *testing.T) {
+	tempDir(t)
+	for _, newer := range []bool{false, true} {
+		a := &fakeActions{}
+		m := editModel(t, a)
+		m.actions = failingEditActions{a}
+		m, _ = keys(t, m, "v", "e")
+		m.compose.SetValue("my correction")
+		m, cmd := press(t, m, tea.KeyEnter)
+		if newer {
+			m.compose.SetValue("new message")
+		}
+		m = drain(t, m, cmd)
+		if newer {
+			if m.editing != nil || m.compose.Value() != "new message" || strings.Contains(m.notice, "my correction") {
+				t.Fatalf("new composition %q, edit %v, notice %q", m.compose.Value(), m.editing, m.notice)
+			}
+			path, _, _ := strings.Cut(m.notice, " · ")
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != "my correction\n" {
+				t.Fatalf("recovered correction %q, error %v", data, err)
+			}
+
+		} else if m.editing == nil || m.editing.Id != "m3" || m.compose.Value() != "my correction" {
+			t.Fatalf("restored edit %v, composition %q", m.editing, m.compose.Value())
+		}
 	}
 }
 

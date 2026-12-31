@@ -69,17 +69,27 @@ func (m *Model) updateMentions() tea.Cmd {
 		m.mention = nil // typed past any name: it's just text
 		return nil
 	}
-	if _, ok := m.members[m.current.JID]; !ok {
-		m.members[m.current.JID] = nil // loading
-		mn, chat := m.mentioner, m.current.JID
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			ms, err := mn.GroupMembers(ctx, chat)
-			return membersMsg{chat: chat, members: ms, err: err}
-		}
+	return m.loadMembers(false)
+}
+
+// loadMembers asks for the open group's members once; retry asks again when
+// that failed.
+func (m *Model) loadMembers(retry bool) tea.Cmd {
+	if m.mentioner == nil || m.current == nil || !isGroup(m.current.JID) {
+		return nil
 	}
-	return nil
+	ms, asked := m.members[m.current.JID]
+	if failed := ms != nil && len(ms) == 0; asked && !(retry && failed) {
+		return nil
+	}
+	m.members[m.current.JID] = nil // loading
+	mn, chat := m.mentioner, m.current.JID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		ms, err := mn.GroupMembers(ctx, chat)
+		return membersMsg{chat: chat, members: ms, err: err}
+	}
 }
 
 // mentionMatches filters the group's members by the typed query: names
@@ -138,7 +148,7 @@ func (m *Model) handleMentionKey(key string) (ok bool) {
 
 // mentionsForSend turns picked "@Name"s still in text into WhatsApp
 // mentions: the text gets "@<number>" and the JIDs are returned.
-func mentionsForSend(text string, chosen []chosenMention) (string, []string) {
+func mentionsForSend(text string, chosen []chosenMention, typed ...typedMember) (string, []string) {
 	// longest names first, so "@Hari Shankar" wins over "@Hari"
 	sorted := append([]chosenMention(nil), chosen...)
 	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].name) > len(sorted[j].name) })
@@ -150,13 +160,68 @@ func mentionsForSend(text string, chosen []chosenMention) (string, []string) {
 			continue // deleted after picking
 		}
 		user := strings.Split(c.jid, "@")[0]
-		text = strings.ReplaceAll(text, tag, "@"+user)
-		if !seen[c.jid] {
+		var replaced bool
+		text, typed, replaced = replacePickedMention(text, tag, "@"+user, typed)
+		if replaced && !seen[c.jid] {
 			seen[c.jid] = true
 			jids = append(jids, c.jid)
 		}
 	}
-	return text, jids
+	if len(typed) == 0 {
+		return text, jids
+	}
+	var out strings.Builder
+	var typedJIDs []string
+	end := 0
+	for _, match := range typed {
+		out.WriteString(text[end:match.start])
+		out.WriteString("@" + strings.Split(match.JID, "@")[0])
+		end = match.end
+		if !seen[match.JID] {
+			typedJIDs = append(typedJIDs, match.JID)
+			seen[match.JID] = true
+		}
+	}
+	out.WriteString(text[end:])
+	return out.String(), append(typedJIDs, jids...)
+}
+
+func replacePickedMention(text, tag, replacement string, typed []typedMember) (string, []typedMember, bool) {
+	if len(typed) == 0 {
+		return strings.ReplaceAll(text, tag, replacement), nil, true
+	}
+	out := typed[:0]
+	var result strings.Builder
+	offset := 0
+	replaced := false
+	for part := range strings.SplitSeq(text, tag) {
+		boundary := offset + len(part)
+		change := result.Len() - offset
+		result.WriteString(part)
+		protect := false
+		for len(typed) > 0 && typed[0].start < boundary+len(tag) {
+			match := typed[0]
+			typed = typed[1:]
+			if match.start == boundary && match.end > boundary+len(tag) {
+				protect = true
+			}
+			if protect || match.end <= boundary {
+				match.start += change
+				match.end += change
+				out = append(out, match)
+			}
+		}
+		if boundary < len(text) {
+			if protect {
+				result.WriteString(tag)
+			} else {
+				result.WriteString(replacement)
+				replaced = true
+			}
+		}
+		offset = boundary + len(tag)
+	}
+	return result.String(), out, replaced
 }
 
 func (m Model) mentionPickerRows() int {

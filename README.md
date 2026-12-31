@@ -38,6 +38,7 @@ the app launcher updated as you change the source.
 | Go, gcc/clang | building | required |
 | [kitty](https://sw.kovidgoyal.net/kitty/) (or another kitty-graphics terminal) | sharp images, animations, profile pictures | recommended; other terminals get block-character images |
 | [yazi](https://yazi-rs.github.io) | attaching files (`a`) | optional |
+| [Neovim](https://neovim.io) or another editor | [writing in your editor](USAGE.md#writing-in-your-editor) (`ctrl+g`) | optional |
 | ffmpeg | making stickers/GIFs, playing GIFs | optional |
 | mpv | playing videos (`space` in visual mode) | optional; otherwise your default player |
 | wl-clipboard | clipboard on Wayland (X11 works without it) | optional |

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 )
 
 func TestFramesAndSizes(t *testing.T) {
@@ -59,13 +61,27 @@ func (c *testClient) next(typ byte, want string) string {
 	}
 }
 
-func TestServerAttachTakeoverDetach(t *testing.T) {
+// shortDir is a temp dir with a path short enough for a socket.
+func shortDir(t *testing.T) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "wtd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
-	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// rawTTY makes the app's terminal pass input on as it comes.
+func rawTTY(t *testing.T, srv *Server) {
+	t.Helper()
+	if _, err := term.MakeRaw(srv.TTY().Fd()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServerAttachTakeoverDetach(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortDir(t))
 
 	srv, err := Listen()
 	if err != nil {
@@ -120,5 +136,48 @@ func TestServerAttachTakeoverDetach(t *testing.T) {
 	defer mu.Unlock()
 	if got := strings.Join(events, ","); got != "attach,detach,quit" {
 		t.Fatalf("events %s", got)
+	}
+}
+
+func TestReplacementWaitsForPreviousDetach(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortDir(t))
+	srv, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	started, release, attached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	var firstDetach sync.Once
+	srv.Serve(Hooks{
+		Detach: func() { firstDetach.Do(func() { close(started); <-release }) },
+		Attach: func(Size) { close(attached) },
+	})
+	a := dial(t, Stamp())
+	a.next(frameOK, "")
+	_ = writeFrame(a.conn, frameResize, Size{Rows: 30, Cols: 100}.encode())
+	srv.WaitFirst()
+	a.conn.Close()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first window did not detach")
+	}
+	b := dial(t, Stamp())
+	defer b.conn.Close()
+	b.next(frameOK, "")
+	_ = writeFrame(b.conn, frameResize, Size{Rows: 30, Cols: 100}.encode())
+	select {
+	case <-attached:
+		t.Fatal("replacement attached before the previous detach finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case <-attached:
+	case <-time.After(time.Second):
+		t.Fatal("replacement never attached")
 	}
 }

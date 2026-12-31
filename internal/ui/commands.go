@@ -236,6 +236,12 @@ func commandList() []command {
 
 		// Messages
 		{id: "write", title: "Message: Write", keys: "i", when: inChat, run: chatPaneKey("i")},
+		{id: "editor", title: "Write in Your Editor (nvim)", keys: "ctrl+g",
+			when: func(m Model) bool { return (inChat(m) || m.inPersonal()) && !inVisual(m) },
+			run: func(m Model) (tea.Model, tea.Cmd) {
+				m.focus = paneMessages
+				return m.openEditor()
+			}},
 		{id: "select", title: "Message: Select (Reply, React, Forward, Copy…)", keys: "v", when: func(m Model) bool { return inChat(m) && !inVisual(m) }, run: chatPaneKey("v")},
 		{id: "attach", title: "Message: Attach Files…", keys: "a", when: inChat, run: chatPaneKey("a")},
 		{id: "paste", title: "Message: Paste Screenshot or Text", keys: "p  ctrl+v", when: inChat, run: chatPaneKey("p")},

@@ -122,7 +122,7 @@ func (m Model) notifyIncoming(in incomingMsg) (tea.Model, tea.Cmd) {
 		why = "your own message"
 	case m.notifyMode == config.NotifyOff || m.notifyMode == "":
 		why = "notifications off"
-	case m.focused && m.screen == screenChat && m.current != nil && m.current.JID == msg.ChatId:
+	case m.focused && !m.outside && m.screen == screenChat && m.current != nil && m.current.JID == msg.ChatId:
 		why = "its chat is on screen"
 	case m.chatMuted(msg.ChatId) && !mentionsYou(msg) && !strings.HasPrefix(msg.Text, "[REMINDER] "):
 		why = "the chat is muted" // as on the phone, a mention of you still notifies

@@ -47,8 +47,6 @@ type stickerPicker struct {
 	offset  [2]int // first visible row
 	loading bool
 	err     error
-	// creating a new one from a file (yazi) goes to this tab
-	newFor stickerTab
 }
 
 type recentMediaMsg struct {
@@ -137,8 +135,8 @@ func (m Model) handleStickers(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 	case "n":
 		// make a new one from a file
-		p.newFor = p.tab
-		return m, m.pickFiles()
+		tab := p.tab
+		return m.pickFiles(&tab)
 	case "p":
 		if p.tab == tabStickers {
 			cmd := m.pasteSticker()

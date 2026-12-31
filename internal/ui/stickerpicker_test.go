@@ -121,8 +121,10 @@ func TestStickerPickerGIFTabAndNewFromFile(t *testing.T) {
 		t.Fatal("tab did not switch to GIFs")
 	}
 	// "n" opens yazi; its result makes GIFs from the files
-	m, _ = keys(t, m, "n")
-	next, cmd := m.Update(pickedFilesMsg{paths: []string{"/tmp/a.gif", "/tmp/b.mp4"}})
+	fakeProgram(t, "yazi", `printf '/tmp/a.gif\n/tmp/b.mp4\n' > "$2"`)
+	m.runProgram = runHere
+	m, cmds = keys(t, m, "n")
+	next, cmd := m.Update(cmds[0]())
 	m = drain(t, next.(Model), cmd)
 	if strings.Join(fs.sent, ",") != "gif:/tmp/a.gif,gif:/tmp/b.mp4" || m.stk != nil || m.notice != "2 sent" {
 		t.Fatalf("sent %v, stk %v, notice %q", fs.sent, m.stk != nil, m.notice)

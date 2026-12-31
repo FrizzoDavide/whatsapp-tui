@@ -123,6 +123,29 @@ it), `ctrl+←` / `ctrl+→` jump a word, `ctrl+backspace` deletes one, `home` /
 - **Mentions of you** stand out in red ("@ mentioned you"), chats with one show
   a red `@` badge, and `@` (in normal or visual mode) jumps between them.
 
+### Writing in your editor
+
+Press `ctrl+g` while typing or in normal mode with the message pane focused.
+The app opens the composer text in `$VISUAL`, then falls back to `$EDITOR`
+and finally `nvim`. Editor commands can include arguments such as `code --wait`.
+Messages, replies, and edits use a `.txt` file. Note pages use `.md`.
+
+In Neovim, `:wq` puts the saved text back in the box. The app drops one
+trailing newline. Press `enter` to send a message or reply or to submit a
+message edit. Quit before writing with `:q!`, or use `:cq` to discard the
+editor result. If you already wrote the file, `:q!` can still return that
+saved version.
+
+Picked mentions carry over when you return to the same composer. For group
+messages, replies, and edits, `@Full Name` can also become a mention when the
+loaded member list contains exactly one member with that exact name.
+
+If the chat changed while you were writing, the app saves a message or reply
+as a draft in the original chat. For an edit or a personal item, the app
+keeps the file and shows its path. See
+[Running in the background](#running-in-the-background) for closing or stopping
+the app with an editor open.
+
 ## Acting on messages (visual mode)
 
 Press `v`: the message you're looking at is selected (the newest one when
@@ -135,7 +158,7 @@ you're at the bottom). Move with `j` `k`, `gg` (oldest) and `G` (newest), then:
 | `r` | react: `1`–`6` quick emoji, `x` removes yours, `+` (or start typing a name like `fire`) opens every emoji |
 | `w` | who reacted; `x` removes your reaction |
 | `i` | message info (your messages): who read it and when, who has it, who's still waiting |
-| `e` | edit your message: it opens in the input box; `enter` saves, `esc` cancels (text messages, first 15 minutes) |
+| `e` | edit your message: it opens in the input box; `enter` saves, `esc` cancels (text messages, first 15 minutes). If the time limit has passed when you submit, the app keeps your correction in the box for copying. |
 | `f` | forward: type to filter chats, `space` picks several, `enter` sends |
 | `y` | copy the text and/or image |
 | `s` | save (download) to your download folder |
@@ -189,8 +212,9 @@ selected.
   above the input box; type a caption and `enter`.
 - **Attach files:** `a` in a chat (in normal mode) opens
   [yazi](https://yazi-rs.github.io): `space` picks several files, `enter`
-  attaches them. Images are sent as photos, the rest as documents. Without
-  yazi: `:attach ~/file.pdf`.
+  attaches them. If the chat changes while you're picking files, the app
+  discards the selection. Images are sent as photos, the rest as documents.
+  Without yazi, use `:attach ~/file.pdf`.
 - **Drag and drop:** drag files from your file manager onto the window while
   a chat is open; they're attached the same way. (The terminal pastes their
   paths, so this works in kitty and most other terminals. An image dragged
@@ -414,6 +438,7 @@ from friday`, `two days before the 12th`, `the weekend after next`,
 | `j` `k` `gg` `G` | move |
 | `x` / `space` | done (or not); done tasks fold into **DONE** at the bottom (`enter` on it shows them) |
 | `e` | edit the text (the date stays unless you type a new one) |
+| `ctrl+g` | [open your editor](#writing-in-your-editor) for a new item, the current task edit, or an open page |
 | `t` | when: `t` then `tomorrow 9am`, `fri`, `none` |
 | `!` | important / not |
 | `N` | notes for the task (a page of text) |
@@ -426,6 +451,11 @@ from friday`, `two days before the 12th`, `the weekend after next`,
 | `f` | send the list to a chat, as ☐/☑ lines |
 | `c` | clear the done tasks |
 | `/` or `ctrl+f` | find in your tasks, notes and saved messages |
+
+Press `enter` after returning from the editor to add a new item or save a
+task edit. To edit an existing task, press `e` then `ctrl+g`. The app joins
+the edited lines with spaces. After returning to an open page, press `esc`
+or `ctrl+s` to save it.
 
 Sections: **OVERDUE** (red), **TODAY**, **UPCOMING**, **SOMEDAY** (no date),
 **DONE**. Tasks with a time remind you through your notifications when
@@ -507,10 +537,16 @@ Like tmux or herdr, there's only ever one whatsapp-tui. The first launch
 starts it in the background and every launch is a window onto it:
 
 - **Closing the window** (or `q`, `:q`, `ctrl+c`) leaves it running, still
-  connected and still notifying. Launch it again and you're back exactly where
-  you were: same chat, scroll position, half-written message.
+  connected and still notifying. Launch it again to return to the same chat,
+  scroll position, and draft. If the terminal editor, yazi, or audio player is
+  still open, the new window returns to that program.
 - **Opening a second window** moves it there; the first one closes.
 - **Quitting for real:** `:q!` inside it, or `whatsapp-tui --stop`.
+  Stopping with an editor open closes it first. The app asks Neovim to write
+  its buffer before closing it, when possible. A written message or reply
+  becomes a draft. If the draft cannot be saved, or if you were writing an
+  edit or a personal item, look for the retained file's path in
+  `server.log` (or in the terminal if running in the foreground).
 - **After installing a new version**, the next launch restarts it on the new
   build by itself.
 - `whatsapp-tui --foreground` runs it the old way, in this terminal only
@@ -537,11 +573,14 @@ The status bar shows what a new message does; click it, press `M`, or use
 | `🔊 sound` | `sound` | only a sound |
 | `🔕 off` | `off` | nothing |
 
-Switching plays a sample. There's no notification for the chat you have
-open while the window has focus, nor for chats you've muted on your phone
-(they show 🔕 and a grey unread count), except when someone @mentions you. Popups use `notify-send` (any notification
-daemon: Omarchy's, mako, dunst…); the sound is the desktop's "new message"
-sound, played with `canberra-gtk-play`, `pw-play` or `paplay`.
+Switching plays a sample. The app suppresses notifications for a chat that's
+visible in the focused window. While the editor, yazi, or the terminal audio
+player covers it, incoming messages follow your notification settings. The
+app waits until the chat is visible to mark it read automatically. After
+audio playback, click or press a key in the app. Muted chats (🔕 with a grey unread
+count) stay quiet unless someone @mentions you. Popups use `notify-send`
+with your notification daemon. The desktop's "new message" sound plays
+through `canberra-gtk-play`, `pw-play` or `paplay`.
 
 ## Settings
 

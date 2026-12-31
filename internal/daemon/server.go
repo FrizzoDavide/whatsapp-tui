@@ -20,11 +20,12 @@ var ErrRunning = errors.New("whatsapp-tui is already running")
 
 // Hooks connect the server to the app; all are optional.
 type Hooks struct {
-	Attach  func(s Size) // a window attached (after the first one)
-	Resize  func(s Size) // the attached window changed size
-	Detach  func()       // the window went away
-	Quit    func()       // stop the app (--stop, or an outdated server)
-	Prelude func() string
+	Attach  func(s Size)  // a window attached (after the first one)
+	Resize  func(s Size)  // the attached window changed size
+	Detach  func()        // the window went away
+	Quit    func()        // stop the app (--stop, or an outdated server)
+	Prelude func() string // sent to every window attaching
+	Mouse   bool          // the app uses the mouse
 	Goodbye func() string // sent to a window detaching on purpose
 }
 
@@ -38,8 +39,11 @@ type Server struct {
 	stamp string
 	hooks Hooks
 
+	windows sync.Mutex
 	mu      sync.Mutex
-	client  net.Conn // attached window, nil when detached
+	client  net.Conn    // attached window, nil when detached
+	size    Size        // the attached window's (or the last one's)
+	guest   *guestModes // another program is using the terminal (see Lend)
 	started bool
 	first   chan Size
 }
@@ -112,6 +116,9 @@ func (s *Server) pump() {
 		n, err := s.ptmx.Read(buf)
 		if n > 0 {
 			s.mu.Lock()
+			if s.guest != nil {
+				s.guest.feed(buf[:n])
+			}
 			if c := s.client; c != nil {
 				_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				if writeFrame(c, frameData, buf[:n]) != nil {
@@ -162,17 +169,28 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 
+	s.windows.Lock()
+	hello := ""
+	if s.hooks.Prelude != nil {
+		hello = s.hooks.Prelude()
+	}
 	s.mu.Lock()
 	if old := s.client; old != nil {
+		if s.guest != nil {
+			_ = writeFrame(old, frameData, []byte(s.guest.undo()))
+		}
 		_ = writeFrame(old, frameExit, []byte(ExitTakeover))
 		old.Close()
 	}
 	s.client = c
 	prelude := modesOn
-	if s.hooks.Prelude != nil {
-		prelude += s.hooks.Prelude()
+	switch {
+	case s.guest != nil:
+		prelude = s.guest.replay()
+	case s.hooks.Mouse:
+		prelude += mouseOn
 	}
-	_ = writeFrame(c, frameData, []byte(prelude))
+	_ = writeFrame(c, frameData, []byte(prelude+hello))
 	first := !s.started
 	s.started = true
 	s.mu.Unlock()
@@ -184,6 +202,8 @@ func (s *Server) handle(c net.Conn) {
 		s.hooks.Attach(size)
 	}
 
+	s.windows.Unlock()
+
 	for {
 		typ, payload, err := readFrame(r)
 		if err != nil {
@@ -194,13 +214,22 @@ func (s *Server) handle(c net.Conn) {
 			_, _ = s.ptmx.Write(payload)
 		case frameResize:
 			if size, err := decodeSize(payload); err == nil {
-				s.setSize(size)
-				if s.hooks.Resize != nil {
-					s.hooks.Resize(size)
+				s.windows.Lock()
+				s.mu.Lock()
+				active := s.client == c
+				s.mu.Unlock()
+				if active {
+					s.setSize(size)
+					if s.hooks.Resize != nil {
+						s.hooks.Resize(size)
+					}
 				}
+				s.windows.Unlock()
 			}
 		}
 	}
+	s.windows.Lock()
+	defer s.windows.Unlock()
 	s.mu.Lock()
 	gone := s.client == c
 	if gone {
@@ -213,7 +242,23 @@ func (s *Server) handle(c net.Conn) {
 }
 
 func (s *Server) setSize(z Size) {
+	s.mu.Lock()
+	s.size = z
+	s.mu.Unlock()
+	s.applySize(z)
+}
+
+// applySize resizes the terminal, which signals the app and any program it
+// runs. A program that asked for sizes in its input ignores the signal, and
+// the window's terminal may not send them: do it here.
+func (s *Server) applySize(z Size) {
+	s.mu.Lock()
+	inBand := s.guest != nil && s.guest.inBand()
+	s.mu.Unlock()
 	_ = pty.Setsize(s.ptmx, &pty.Winsize{Rows: z.Rows, Cols: z.Cols, X: z.X, Y: z.Y})
+	if inBand {
+		fmt.Fprintf(s.ptmx, "\x1b[48;%d;%d;%d;%dt", z.Rows, z.Cols, z.Y, z.X)
+	}
 }
 
 // Detach sends the attached window away (its terminal closes); the app
@@ -221,12 +266,21 @@ func (s *Server) setSize(z Size) {
 func (s *Server) Detach() { s.dropClient(ExitDetached) }
 
 func (s *Server) dropClient(reason string) {
+	s.windows.Lock()
+	defer s.windows.Unlock()
 	s.mu.Lock()
 	c := s.client
 	s.client = nil
+	undo := ""
+	if s.guest != nil {
+		undo = s.guest.undo()
+	}
 	s.mu.Unlock()
 	if c == nil {
 		return
+	}
+	if undo != "" {
+		_ = writeFrame(c, frameData, []byte(undo))
 	}
 	if s.hooks.Goodbye != nil {
 		_ = writeFrame(c, frameData, []byte(s.hooks.Goodbye()))

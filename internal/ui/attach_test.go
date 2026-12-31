@@ -216,7 +216,7 @@ func TestAttachFilesAndSend(t *testing.T) {
 	m, _ = press(t, m, tea.KeyEsc)
 
 	// :attach with two paths (what yazi returns, too)
-	next, cmd := m.Update(pickedFilesMsg{paths: []string{img, pdf}})
+	next, cmd := m.Update(pickedFilesMsg{jid: m.current.JID, paths: []string{img, pdf}})
 	m = drain(t, next.(Model), cmd)
 	if len(m.attachments) != 2 || !m.attachments[0].image || m.attachments[1].image {
 		t.Fatalf("attachments = %+v", m.attachments)
@@ -253,7 +253,7 @@ func TestAttachDropLastAndErrors(t *testing.T) {
 	a := writeFile(t, dir, "a.txt", []byte("a"))
 	b := writeFile(t, dir, "b.txt", []byte("b"))
 	m := pasteModel(t, fakeClip{}, &fakeSender{})
-	next, cmd := m.Update(pickedFilesMsg{paths: []string{a, b, filepath.Join(dir, "missing.txt"), dir}})
+	next, cmd := m.Update(pickedFilesMsg{jid: m.current.JID, paths: []string{a, b, filepath.Join(dir, "missing.txt"), dir}})
 	m = drain(t, next.(Model), cmd)
 	if len(m.attachments) != 2 {
 		t.Fatalf("%d attachments", len(m.attachments))

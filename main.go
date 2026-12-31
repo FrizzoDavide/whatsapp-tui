@@ -7,10 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	runtimedebug "runtime/debug"
 	"strings"
-	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -204,15 +205,23 @@ func run() error {
 		defer mirror.Stop()
 		opts.Mirror = mirror
 	}
+	screen := &terminal{in: os.Stdin, out: out}
+	if srv != nil {
+		screen.window = srv
+	}
+	opts.Run = screen.Run
 	opts.Mouse = config.Config.Ui.Mouse
 	opts.PrivateReading = config.Config.General.PrivateReading
 	opts.Notifications, opts.Notifier = config.NotificationMode(), notify.System{}
 	model := ui.New(sm.CommandChannel, sm.Conversations(), opts)
-	progOpts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithReportFocus(), tea.WithOutput(out)} // focus: only mark chats read while you look
+	progOpts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(out),
+		tea.WithReportFocus(),      // only mark chats read while you look
+		tea.WithoutSignalHandler()} // see handleSignals
 	if config.Config.Ui.Mouse {
 		progOpts = append(progOpts, tea.WithMouseCellMotion())
 	}
 	p := tea.NewProgram(model, progOpts...)
+	screen.app = p
 	handler.SetSend(p.Send)
 	if ps != nil {
 		// changes from the API, the CLI or the Markdown mirror redraw
@@ -230,36 +239,18 @@ func run() error {
 			hello, bye = hello+on, bye+off
 		}
 	}
+	quit := func() {
+		screen.Stop() // first the program that's open, so its text can be saved
+		p.Quit()
+	}
 	if srv != nil {
 		// every window that attaches gets the marks, and its own redraw
-		mouse := ""
-		if config.Config.Ui.Mouse {
-			mouse = "\x1b[?1002h\x1b[?1006h"
-		}
-		// With no window attached, Bubble Tea lets go of the terminal: its
-		// renderer otherwise wakes 60 times a second for nothing. The app
-		// keeps running (messages, notifications, scheduled sends).
-		var termMu sync.Mutex
-		released := false
-		release := func() {
-			termMu.Lock()
-			defer termMu.Unlock()
-			if !released && p.ReleaseTerminal() == nil {
-				released = true
-			}
-		}
-		restore := func() {
-			termMu.Lock()
-			defer termMu.Unlock()
-			if released && p.RestoreTerminal() == nil {
-				released = false
-			}
-		}
 		srv.Serve(daemon.Hooks{
-			Prelude: func() string { return mouse + hello },
+			Prelude: func() string { return hello },
 			Goodbye: func() string { return bye },
+			Mouse:   config.Config.Ui.Mouse,
 			Attach: func(z daemon.Size) {
-				restore()
+				screen.Attach()
 				p.Send(ui.ReattachMsg{})
 				p.Send(tea.WindowSizeMsg{Width: int(z.Cols), Height: int(z.Rows)})
 				p.Send(tea.FocusMsg{})
@@ -267,9 +258,9 @@ func run() error {
 			Resize: func(z daemon.Size) { p.Send(tea.WindowSizeMsg{Width: int(z.Cols), Height: int(z.Rows)}) },
 			Detach: func() {
 				p.Send(tea.BlurMsg{}) // nobody's looking: notify for every chat
-				release()
+				screen.Detach()
 			},
-			Quit: p.Quit,
+			Quit: quit,
 		})
 		srv.WaitFirst() // start with the first window's size and terminal
 	} else {
@@ -292,10 +283,43 @@ func run() error {
 	if apiSrv, err := api.Listen(api.SocketPath(daemon.SocketPath()), sm, apiOpts); err == nil {
 		defer apiSrv.Close()
 	}
-	if _, err := p.Run(); err != nil {
+	stopSignals := handleSignals(p, screen, quit)
+	defer stopSignals()
+	final, err := p.Run()
+	screen.Stop() // in case the app quit by itself while a program was open
+	if m, ok := final.(ui.Model); ok {
+		// the database is still open: keep what was being written
+		kept, err := m.Close()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "saving what you were writing: %v\n", err)
+		}
+		if kept != "" {
+			fmt.Fprintf(os.Stderr, "what you were writing in the editor is in %s\n", kept)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("ui: %w", err)
 	}
 	return nil
+}
+
+// handleSignals quits on SIGTERM and SIGINT. Bubble Tea's own handler
+// ignores both while it has let go of the terminal, so the background app
+// could only be killed, losing what was being written.
+func handleSignals(p *tea.Program, screen *terminal, quit func()) (stop func()) {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		for s := range sig {
+			switch {
+			case s == syscall.SIGTERM:
+				quit()
+			case !screen.Busy(): // else ctrl+c was for the program that's open
+				p.Send(tea.InterruptMsg{})
+			}
+		}
+	}()
+	return func() { signal.Stop(sig) }
 }
 
 func serverLogPath() string { return filepath.Join(config.GetCacheDir(), "server.log") }
