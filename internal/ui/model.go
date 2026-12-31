@@ -123,6 +123,7 @@ type Model struct {
 
 	runProgram func(*exec.Cmd, func()) error // see Options.Run
 	outside    bool                          // another program has the terminal
+	ed         *editorSession                // the text open in your editor, if any
 
 	drafts      map[string]string // chat JID -> what you were writing there
 	draftStore  DraftStore
@@ -181,6 +182,8 @@ type Model struct {
 	mention   *mentionPicker                    // "@name" picker, nil when closed
 	members   map[string][]messages.GroupMember // per group; nil entry = loading
 	chosen    []chosenMention                   // members picked into the message being written
+
+	typedNames bool // the box may have @names typed in the editor (see findTypedNames)
 
 	privacy         Privacy
 	privacyChecked  bool
@@ -721,7 +724,7 @@ func (m *Model) openChat(c *messages.Conversation) tea.Cmd {
 		m.replyTo = nil
 		m.editing = nil
 		m.attachments = nil
-		m.mention, m.chosen = nil, nil
+		m.mention, m.chosen, m.typedNames = nil, nil, false
 		if m.search != nil && m.mode == modeChatSearch {
 			// a / search was being typed (and another chat clicked)
 			m.mode = modeNormal // its selection was in the other chat
@@ -873,8 +876,8 @@ func (m Model) withImages(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	nm := next.(Model)
 	switch msg.(type) {
-	case videoDoneMsg, pickedFilesMsg:
-		// back from a player or yazi: Bubble Tea restores the screen but
+	case videoDoneMsg, pickedFilesMsg, editorDoneMsg:
+		// back from a player, yazi or the editor: Bubble Tea restores the screen but
 		// leaves the mouse off, so clicks would select text instead
 		if nm.mouse {
 			cmd = tea.Batch(cmd, tea.EnableMouseCellMotion)
@@ -967,6 +970,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.members[msg.chat] = msg.members
 		}
+		m.findTypedNames()
 		m.resize()
 		return m, nil
 	case recentMediaMsg:
@@ -994,6 +998,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.sendNewFromFiles(msg.paths, tab)
 		}
 		return m, m.loadAttachments(msg.paths)
+	case editorDoneMsg:
+		return m.applyEditor(msg)
 	case attachmentsReadyMsg:
 		if msg.err != nil {
 			m.notice, m.noticeErr = msg.err.Error(), true
@@ -1489,6 +1495,9 @@ func (m Model) handleListPane(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleMessagesPane(key string) (tea.Model, tea.Cmd) {
+	if key == "ctrl+g" {
+		return m.openEditor()
+	}
 	if m.inPersonal() {
 		return m.handlePersonalKey(key)
 	}
@@ -1596,6 +1605,8 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.compose, _ = m.compose.Update(k)
 		m.fitCompose()
 		return m, m.updateMentions()
+	case "ctrl+g":
+		return m.openEditor()
 	case "ctrl+v":
 		return m, m.paste()
 	case "ctrl+x":

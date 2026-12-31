@@ -69,17 +69,27 @@ func (m *Model) updateMentions() tea.Cmd {
 		m.mention = nil // typed past any name: it's just text
 		return nil
 	}
-	if _, ok := m.members[m.current.JID]; !ok {
-		m.members[m.current.JID] = nil // loading
-		mn, chat := m.mentioner, m.current.JID
-		return func() tea.Msg {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			ms, err := mn.GroupMembers(ctx, chat)
-			return membersMsg{chat: chat, members: ms, err: err}
-		}
+	return m.loadMembers(false)
+}
+
+// loadMembers asks for the open group's members once; retry asks again when
+// that failed.
+func (m *Model) loadMembers(retry bool) tea.Cmd {
+	if m.mentioner == nil || m.current == nil || !isGroup(m.current.JID) {
+		return nil
 	}
-	return nil
+	ms, asked := m.members[m.current.JID]
+	if failed := ms != nil && len(ms) == 0; asked && !(retry && failed) {
+		return nil
+	}
+	m.members[m.current.JID] = nil // loading
+	mn, chat := m.mentioner, m.current.JID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		ms, err := mn.GroupMembers(ctx, chat)
+		return membersMsg{chat: chat, members: ms, err: err}
+	}
 }
 
 // mentionMatches filters the group's members by the typed query: names

@@ -422,6 +422,11 @@ func (m Model) saveEdit(text string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	text, jids := mentionsForSend(text, m.chosen)
+	if ok, why := messages.CanEdit(target); !ok && text != target.Text {
+		// too late (you can be in the editor for long): keep the text here
+		m.notice, m.noticeErr = why+" · ctrl+a ctrl+c copies your text", true
+		return m, nil
+	}
 	m.editing = nil
 	m.chosen, m.mention = nil, nil
 	m.compose.SetValue(m.draft)

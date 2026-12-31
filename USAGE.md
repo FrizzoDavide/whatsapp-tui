@@ -113,6 +113,16 @@ it), `ctrl+←` / `ctrl+→` jump a word, `ctrl+backspace` deletes one, `home` /
 
 - **New line:** `shift+enter` in kitty (see [kitty setup](#kitty-setup)), or
   `alt+enter` / `ctrl+j` anywhere.
+- **In your editor:** `ctrl+g` opens what's in the box in nvim (or your
+  `$VISUAL` / `$EDITOR`), while typing or in normal mode. `:wq` puts the text
+  back in the box, where `enter` sends it; `:q!` or `:cq` leaves the box as it
+  was. It works for replies, edits, tasks and note pages too. In a group,
+  `@Full Name` typed there mentions the member with exactly that name.
+  Messages that arrive meanwhile notify you and stay unread until you're
+  back. You can close the window: nvim stays open, and the next launch
+  returns to it. If the app is stopped, the text is kept as the chat's draft
+  (for an edit, a task or a page, in a file named in
+  `~/.cache/whatsapp-tui/server.log`).
 - **Formatting** shows like on the phone: `*bold*`, `_italic_`, `~strike~`,
   `` `code` ``, `> quote`, `- lists`.
 - **Mentions:** in a group, type `@` and a member list pops up; `tab` picks,
@@ -414,6 +424,7 @@ from friday`, `two days before the 12th`, `the weekend after next`,
 | `j` `k` `gg` `G` | move |
 | `x` / `space` | done (or not); done tasks fold into **DONE** at the bottom (`enter` on it shows them) |
 | `e` | edit the text (the date stays unless you type a new one) |
+| `ctrl+g` | write a new item (or, on an open page, the page) in your editor; several lines make a checklist, but a task you're editing (`e`, then `ctrl+g`) stays one line |
 | `t` | when: `t` then `tomorrow 9am`, `fri`, `none` |
 | `!` | important / not |
 | `N` | notes for the task (a page of text) |

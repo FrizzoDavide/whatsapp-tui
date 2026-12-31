@@ -20,7 +20,11 @@ func (m *Model) stashDraft() tea.Cmd {
 	if m.editing != nil {
 		text = m.draft // the box holds the message being edited
 	}
-	jid := m.current.JID
+	return m.setDraft(m.current.JID, text)
+}
+
+// setDraft changes a chat's draft, and saves it in the background.
+func (m *Model) setDraft(jid, text string) tea.Cmd {
 	if m.drafts[jid] == text {
 		return nil
 	}

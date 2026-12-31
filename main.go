@@ -285,8 +285,18 @@ func run() error {
 	}
 	stopSignals := handleSignals(p, screen, quit)
 	defer stopSignals()
-	_, err = p.Run()
+	final, err := p.Run()
 	screen.Stop() // in case the app quit by itself while a program was open
+	if m, ok := final.(ui.Model); ok {
+		// the database is still open: keep what was being written
+		kept, err := m.Close()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "saving what you were writing: %v\n", err)
+		}
+		if kept != "" {
+			fmt.Fprintf(os.Stderr, "what you were writing in the editor is in %s\n", kept)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("ui: %w", err)
 	}
