@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -193,6 +195,10 @@ type Model struct {
 	qrTimeout int
 }
 
+// ErrStopping is returned by Options.Run when the app was stopped while the
+// program was open.
+var ErrStopping = errors.New("whatsapp-tui is closing")
+
 // Options configures the UI.
 type Options struct {
 	SidebarWidth int
@@ -222,6 +228,12 @@ type Options struct {
 	// Detach closes this window and leaves the app running in the
 	// background (q, :q, ctrl+c); nil makes those quit instead.
 	Detach func()
+
+	// Run gives the terminal to another program (nvim, yazi, mpv) until it
+	// ends; the app keeps working behind it. If the app is stopped first,
+	// save is called (when not nil), the program is ended, and Run returns
+	// ErrStopping. It blocks: call it off the UI loop. nil: no programs.
+	Run func(cmd *exec.Cmd, save func()) error
 
 	Notifications string    // all, popup, sound or off
 	Notifier      Notifier  // desktop notifications; nil disables them

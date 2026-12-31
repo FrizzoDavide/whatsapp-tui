@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 )
 
 func TestFramesAndSizes(t *testing.T) {
@@ -59,13 +61,27 @@ func (c *testClient) next(typ byte, want string) string {
 	}
 }
 
-func TestServerAttachTakeoverDetach(t *testing.T) {
+// shortDir is a temp dir with a path short enough for a socket.
+func shortDir(t *testing.T) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "wtd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
-	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// rawTTY makes the app's terminal pass input on as it comes.
+func rawTTY(t *testing.T, srv *Server) {
+	t.Helper()
+	if _, err := term.MakeRaw(srv.TTY().Fd()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServerAttachTakeoverDetach(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortDir(t))
 
 	srv, err := Listen()
 	if err != nil {
