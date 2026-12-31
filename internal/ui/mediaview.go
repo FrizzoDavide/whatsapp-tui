@@ -240,10 +240,15 @@ func (m Model) startAudio(path string) (tea.Model, tea.Cmd) {
 	} else {
 		return m, func() tea.Msg { return actionDoneMsg{ok: "Opened the audio", err: openURL(path)} }
 	}
+	if m.outside { // it finished downloading while something else is open
+		m.notice, m.noticeErr = "The audio is ready: play it again to hear it", false
+		return m, nil
+	}
 	m.notice, m.noticeErr = "", false
 	// the hint is printed once the app has handed over the terminal
 	cmd := exec.Command("sh", append([]string{"-c", `printf '\n  %s\n\n' "$0"; exec "$@"`, audioHint}, player...)...)
-	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
+	run := m.runOutside(cmd, nil, func(err error) tea.Msg {
 		return videoDoneMsg{err: err} // redraws the screen and images
 	})
+	return m, run
 }

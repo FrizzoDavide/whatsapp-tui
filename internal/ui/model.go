@@ -121,6 +121,9 @@ type Model struct {
 
 	detach func() // see Options.Detach
 
+	runProgram func(*exec.Cmd, func()) error // see Options.Run
+	outside    bool                          // another program has the terminal
+
 	drafts      map[string]string // chat JID -> what you were writing there
 	draftStore  DraftStore
 	triage      Triager
@@ -310,6 +313,7 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		mouse:       opts.Mouse,
 		notifyMode:  opts.Notifications,
 		detach:      opts.Detach,
+		runProgram:  opts.Run,
 		drafts:      map[string]string{},
 		draftStore:  opts.Drafts,
 		triage:      opts.Triage,
@@ -751,10 +755,10 @@ func (m *Model) openChat(c *messages.Conversation) tea.Cmd {
 }
 
 // markSeen marks the open chat read when you're looking at it: it's on
-// screen and the terminal has focus. Called on open, when the chat list
+// screen (not behind another program) and the terminal has focus. Called on open, when the chat list
 // changes (a new message arrived) and when the window gets focus back.
 func (m *Model) markSeen() tea.Cmd {
-	if m.screen != screenChat || m.current == nil || !m.focused || !m.engaged || m.privateRead || m.openedPrivately ||
+	if m.screen != screenChat || m.current == nil || m.outside || !m.focused || !m.engaged || m.privateRead || m.openedPrivately ||
 		isPersonal(m.current.JID) {
 		return nil
 	}
@@ -810,6 +814,14 @@ func (m *Model) back() tea.Cmd {
 // visible.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var seen tea.Cmd
+	switch msg := msg.(type) {
+	case outsideDoneMsg:
+		return m.backFromOutside(msg.msg)
+	case tea.KeyMsg, tea.MouseMsg:
+		if m.outside {
+			return m, nil // typed just before the program took over
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		seen = m.engage()
@@ -877,6 +889,9 @@ func (m Model) withImages(msg tea.Msg) (tea.Model, tea.Cmd) {
 // loadVisible returns commands loading avatars and media on screen (and one
 // screen above and below, so scrolling finds them ready).
 func (m Model) loadVisible() tea.Cmd {
+	if m.outside {
+		return nil // nothing of ours is on screen
+	}
 	if m.img != nil && m.width > 0 && m.stk != nil {
 		var cmds []tea.Cmd
 		for _, l := range m.stickerLoads() {
@@ -938,7 +953,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.downloadDone()
 		return m.startVideo(msg)
 	case videoDoneMsg:
-		m.img.reset() // the player drew over the screen
+		m.engaged = false // it ends by itself: you may not be looking
+		m.img.reset()     // the player drew over the screen
 		m.refreshMessages(false)
 		if msg.err != nil {
 			m.notice, m.noticeErr = "video: "+msg.err.Error(), true
@@ -1505,7 +1521,7 @@ func (m Model) handleMessagesPane(key string) (tea.Model, tea.Cmd) {
 		m.mode = modeInsert
 		return m, tea.Batch(m.compose.Focus(), m.paste())
 	case "a": // attach
-		return m, m.pickFiles()
+		return m.pickFiles()
 	case "s": // stickers & GIFs
 		return m, m.openStickers()
 	case "v":
@@ -1737,7 +1753,7 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if len(fields) == 1 {
-			return m, m.pickFiles()
+			return m.pickFiles()
 		}
 		// one path with spaces, or several paths
 		paths := fields[1:]

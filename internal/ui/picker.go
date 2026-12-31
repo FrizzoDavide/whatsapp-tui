@@ -31,17 +31,17 @@ type (
 )
 
 // pickFiles runs yazi as a file chooser: space selects several files,
-// enter attaches them. The UI is suspended while yazi runs.
-func (m Model) pickFiles() tea.Cmd {
+// enter attaches them.
+func (m Model) pickFiles() (tea.Model, tea.Cmd) {
 	yazi, err := exec.LookPath("yazi")
 	if err != nil {
-		return func() tea.Msg {
+		return m, func() tea.Msg {
 			return pickedFilesMsg{err: errors.New("yazi not found; install it or use :attach <path>")}
 		}
 	}
 	f, err := os.CreateTemp("", "whatsapp-tui-chooser-*")
 	if err != nil {
-		return func() tea.Msg { return pickedFilesMsg{err: err} }
+		return m, func() tea.Msg { return pickedFilesMsg{err: err} }
 	}
 	chooser := f.Name()
 	f.Close()
@@ -50,7 +50,7 @@ func (m Model) pickFiles() tea.Cmd {
 		start = config.ExpandPath("~")
 	}
 	cmd := exec.Command(yazi, "--chooser-file", chooser, start)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+	run := m.runOutside(cmd, nil, func(err error) tea.Msg {
 		defer os.Remove(chooser)
 		data, rerr := os.ReadFile(chooser)
 		if err != nil {
@@ -67,6 +67,7 @@ func (m Model) pickFiles() tea.Cmd {
 		}
 		return pickedFilesMsg{paths: paths}
 	})
+	return m, run
 }
 
 // loadAttachments stats the files and renders image previews.

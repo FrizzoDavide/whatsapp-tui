@@ -138,7 +138,7 @@ func (m Model) handleStickers(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n":
 		// make a new one from a file
 		p.newFor = p.tab
-		return m, m.pickFiles()
+		return m.pickFiles()
 	case "p":
 		if p.tab == tabStickers {
 			cmd := m.pasteSticker()
