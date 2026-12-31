@@ -66,14 +66,24 @@ func tempDir(t *testing.T) string {
 
 func TestEditorSavesIntoTheBox(t *testing.T) {
 	tmp := tempDir(t)
-	log := fakeEditor(t, `echo "$1 $(basename "$f") $(stat -c %a "$f")" > "$log"; cat "$f" >> "$log"
+	log := fakeEditor(t, `printf "%s\n%s\n" "$1" "$f" > "$log"; cat "$f" >> "$log"
 printf 'dear mom,\n\n  see you at 8\n' > "$f"`)
 	m, ch, _ := outsideModel(t)
 	m, _ = keys(t, m, "i", "h", "i")
-	m = inEditor(t, m)
-	if got := logged(t, log); got != "--wait message.txt 600\nhi\n" {
+	m, done := openIn(t, m)
+	got := strings.SplitN(logged(t, log), "\n", 3)
+	if len(got) != 3 || got[0] != "--wait" || filepath.Base(got[1]) != "message.txt" || got[2] != "hi\n" {
 		t.Fatalf("the editor got %q", got)
 	}
+	info, err := os.Stat(got[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("editor file permissions %o", info.Mode().Perm())
+	}
+	next, cmd := m.Update(done)
+	m = drain(t, next.(Model), cmd)
 	// back in the box, not sent, without the newline that ends a file
 	if m.compose.Value() != "dear mom,\n\n  see you at 8" || m.mode != modeInsert {
 		t.Fatalf("mode %d, box %q", m.mode, m.compose.Value())
@@ -84,7 +94,7 @@ printf 'dear mom,\n\n  see you at 8\n' > "$f"`)
 	if got := sent(ch); len(got) != 0 {
 		t.Fatalf("sent %v", got)
 	}
-	_, cmd := press(t, m, tea.KeyEnter)
+	_, cmd = press(t, m, tea.KeyEnter)
 	if got := sent(ch, cmd); len(got) != 1 || got[0] != "send "+seenJID+" dear mom,\n\n  see you at 8" {
 		t.Fatalf("enter sent %q", got)
 	}

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -97,5 +98,55 @@ func TestDraftSavedWhenWindowCloses(t *testing.T) {
 	runCmds(cmd)
 	if store.saved["1@s.whatsapp.net"] != "ok" {
 		t.Fatalf("saved %v", store.saved)
+	}
+}
+
+type blockingDraftStore struct {
+	*fakeDrafts
+	started, release chan struct{}
+}
+
+func (s blockingDraftStore) SaveDraft(jid, text string) error {
+	if text == "old" {
+		close(s.started)
+		<-s.release
+	}
+	return s.fakeDrafts.SaveDraft(jid, text)
+}
+
+func TestDraftSwitchWhileSaveIsBlocked(t *testing.T) {
+	store := blockingDraftStore{
+		fakeDrafts: &fakeDrafts{saved: map[string]string{}},
+		started:    make(chan struct{}), release: make(chan struct{}),
+	}
+	defer close(store.release)
+	m, _ := keys(t, draftModel(t, store.fakeDrafts), "enter", "i")
+	m.draftStore = store
+	first, second := m.chats[0], m.chats[1]
+	m.compose.SetValue("old")
+	old := m.stashDraft()
+	finished := make(chan tea.Msg, 1)
+	go func() { finished <- old() }()
+	<-store.started
+	ready := make(chan Model, 1)
+	go func() {
+		m.openChat(second)
+		m.openChat(first)
+		m.compose.SetValue("new")
+		ready <- m
+	}()
+	select {
+	case m = <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("chat switch waited for the draft store")
+	}
+	newest := m.stashDraft()
+	done := make(chan tea.Msg, 1)
+	go func() { done <- newest() }()
+	store.release <- struct{}{}
+	<-finished
+	<-done
+	if got := store.Drafts()[first.JID]; got != "new" {
+		t.Fatalf("persisted draft %q, want new", got)
 	}
 }

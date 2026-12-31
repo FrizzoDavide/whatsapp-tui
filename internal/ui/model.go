@@ -127,6 +127,7 @@ type Model struct {
 
 	drafts      map[string]draft // chat JID -> what you were writing there
 	draftStore  DraftStore
+	draftSaver  *draftSaver
 	triage      Triager
 	scheduler   Scheduler
 	scheduled   []messages.Scheduled // pending, soonest first
@@ -319,6 +320,7 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		runProgram:  opts.Run,
 		drafts:      map[string]draft{},
 		draftStore:  opts.Drafts,
+		draftSaver:  &draftSaver{saved: map[string]draftSaved{}},
 		triage:      opts.Triage,
 		scheduler:   opts.Scheduler,
 		activity:    opts.Activity,
@@ -1039,6 +1041,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice, m.noticeErr = "Sent", false
 		}
 		return m, nil
+	case draftSaved:
+		m.finishDraft(msg)
+		return m, nil
 	case editDoneMsg:
 		return m.finishEdit(msg)
 	case actionDoneMsg:
@@ -1733,9 +1738,6 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 	case "q", "qa", "quit", "wq", "x":
 		return m, m.leave()
 	case "q!", "qa!", "quit!":
-		if save := m.stashDraft(); save != nil {
-			save() // before the app goes
-		}
 		return m, tea.Quit // stops it, even running in the background
 	case "h", "help":
 		m.showHelp = true

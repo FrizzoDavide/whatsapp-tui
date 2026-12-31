@@ -471,18 +471,13 @@ func (m Model) finishEdit(result editDoneMsg) (tea.Model, tea.Cmd) {
 		m.resize()
 		return m, m.compose.Focus()
 	}
-	if !sameChat && m.drafts[jid].text == "" {
-		if err := m.saveDraft(jid, result.text, nil); err == nil {
-			m.notice += " · your correction is in the chat's draft"
-			return m, nil
-		} else {
-			m.notice += " · draft save failed: " + err.Error()
-		}
-	}
 	s := &editorSession{}
 	if err := s.create("message.txt", result.text); err != nil {
 		s.remove()
 		m.notice = "Could not save your correction: " + err.Error() + " · " + m.notice
+	} else if !sameChat && m.drafts[jid].text == "" {
+		cmd := m.saveDraft(jid, result.text, s)
+		return m, cmd
 	} else {
 		m.notice = s.path + " · your correction · " + m.notice
 	}

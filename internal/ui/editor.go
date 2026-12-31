@@ -262,18 +262,15 @@ func (m Model) keepForLater(s *editorSession, text string) (tea.Model, tea.Cmd) 
 		m.notice, m.noticeErr = "What you wrote is in "+s.path, false
 		return m, nil
 	}
-	if err := m.saveDraft(s.jid, text, s); err != nil {
-		m.notice, m.noticeErr = fmt.Sprintf("Draft save failed: %v · your text is in %s", err, s.path), true
-		return m, nil
-	}
-	m.notice, m.noticeErr = "What you wrote is a draft in its chat", false
-	return m, nil
+	cmd := m.saveDraft(s.jid, text, s)
+	return m, cmd
 }
 
 // Close keeps what was being written when the app stops; call it with the
 // model Bubble Tea's Run returned. kept is the file it's in, when a draft
 // can't hold it.
 func (m Model) Close() (kept string, err error) {
+	editorDraft := false
 	if s := m.ed; s != nil {
 		text, _, rerr := s.read()
 		switch {
@@ -289,15 +286,27 @@ func (m Model) Close() (kept string, err error) {
 		case !s.changed(text):
 			s.remove()
 		default:
-			if err = m.saveDraft(s.jid, text, s); err != nil {
-				kept = s.path
-			}
-			if m.current != nil && m.current.JID == s.jid {
-				return kept, err
-			}
+			m.saveDraft(s.jid, text, s)
+			editorDraft = m.current != nil && m.current.JID == s.jid
 		}
 	}
-	return kept, errors.Join(err, m.saveOpenDraft())
+	if !editorDraft {
+		m.stashDraft()
+	}
+	for _, d := range m.drafts {
+		if w := d.request; w != nil {
+			done := m.draftSaver.save(m.draftStore, w)
+			if done.err != nil && w.editor != nil {
+				if kept == "" {
+					kept = w.editor.path
+				} else if kept != w.editor.path {
+					err = errors.Join(err, fmt.Errorf("editor text is in %s", w.editor.path))
+				}
+			}
+			err = errors.Join(err, done.err)
+		}
+	}
+	return kept, err
 }
 
 func (m Model) composeMentions(text string) (string, []string) {
