@@ -504,3 +504,46 @@ func TestImagesWaitWhileOutside(t *testing.T) {
 		t.Fatal("loading pictures nobody sees")
 	}
 }
+
+func TestStopKeepsUnsavedPrefill(t *testing.T) {
+	tmp := tempDir(t)
+	fakeEditor(t, "exit 0")
+	for _, correction := range []string{"", "my unsaved edit"} {
+		m, _ := keys(t, editModel(t, &fakeActions{}), "v", "e")
+		if correction != "" {
+			m.compose.SetValue(correction)
+		}
+		m, _ = openIn(t, m)
+		path, err := m.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if correction == "" {
+			if path != "" {
+				t.Fatalf("unchanged edit kept at %q", path)
+			}
+		} else if data, err := os.ReadFile(path); err != nil || string(data) != correction+"\n" {
+			t.Fatalf("recovered %q, error %v", data, err)
+		} else {
+			m.ed.remove()
+		}
+	}
+	noFilesLeft(t, tmp)
+}
+
+func TestEditorLongerMentionWinsAtPickedPrefix(t *testing.T) {
+	tempDir(t)
+	m, fm, _ := mentionModel(t, groupJID)
+	fm.members = append(fm.members, messages.GroupMember{JID: "444@lid", Name: "Ann"},
+		messages.GroupMember{JID: "555@lid", Name: "Ann Lee"})
+	m = typeText(t, m, "@Ann")
+	m, _ = press(t, m, tea.KeyTab)
+	fakeEditor(t, `echo "$(cat "$f")and @Ann Lee" > "$f"`)
+	m = inEditor(t, m)
+	m, cmd := press(t, m, tea.KeyEnter)
+	drain(t, m, cmd)
+	want := "@444 and @555|555@lid,444@lid"
+	if len(fm.sent) != 1 || fm.sent[0] != want {
+		t.Fatalf("sent %q, want %q", fm.sent, want)
+	}
+}

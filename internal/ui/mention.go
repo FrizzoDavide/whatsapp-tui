@@ -160,9 +160,9 @@ func mentionsForSend(text string, chosen []chosenMention, typed ...typedMember) 
 			continue // deleted after picking
 		}
 		user := strings.Split(c.jid, "@")[0]
-		typed = shiftTypedMentions(text, tag, "@"+user, typed)
-		text = strings.ReplaceAll(text, tag, "@"+user)
-		if !seen[c.jid] {
+		var replaced bool
+		text, typed, replaced = replacePickedMention(text, tag, "@"+user, typed)
+		if replaced && !seen[c.jid] {
 			seen[c.jid] = true
 			jids = append(jids, c.jid)
 		}
@@ -186,27 +186,42 @@ func mentionsForSend(text string, chosen []chosenMention, typed ...typedMember) 
 	return out.String(), append(typedJIDs, jids...)
 }
 
-func shiftTypedMentions(text, tag, replacement string, typed []typedMember) []typedMember {
+func replacePickedMention(text, tag, replacement string, typed []typedMember) (string, []typedMember, bool) {
 	if len(typed) == 0 {
-		return nil
+		return strings.ReplaceAll(text, tag, replacement), nil, true
 	}
 	out := typed[:0]
-	offset, change := 0, 0
+	var result strings.Builder
+	offset := 0
+	replaced := false
 	for part := range strings.SplitSeq(text, tag) {
 		boundary := offset + len(part)
+		change := result.Len() - offset
+		result.WriteString(part)
+		protect := false
 		for len(typed) > 0 && typed[0].start < boundary+len(tag) {
 			match := typed[0]
 			typed = typed[1:]
-			if match.end <= boundary {
+			if match.start == boundary && match.end > boundary+len(tag) {
+				protect = true
+			}
+			if protect || match.end <= boundary {
 				match.start += change
 				match.end += change
 				out = append(out, match)
 			}
 		}
+		if boundary < len(text) {
+			if protect {
+				result.WriteString(tag)
+			} else {
+				result.WriteString(replacement)
+				replaced = true
+			}
+		}
 		offset = boundary + len(tag)
-		change += len(replacement) - len(tag)
 	}
-	return out
+	return result.String(), out, replaced
 }
 
 func (m Model) mentionPickerRows() int {

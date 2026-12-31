@@ -25,12 +25,14 @@ import (
 
 // editorSession is the text being written in the editor.
 type editorSession struct {
-	jid       string // the chat (or list) it's for
-	dir, path string
-	content   string    // the file as the editor got it
-	modTime   time.Time // and when it was written
-	noDraft   bool      // an edit, or an item of yours: a draft can't keep it
-	undo      func(*Model)
+	jid        string // the chat (or list) it's for
+	dir, path  string
+	content    string    // the file as the editor got it
+	modTime    time.Time // and when it was written
+	storedText string
+	chosen     []chosenMention
+	noDraft    bool // an edit, or an item of yours: a draft can't keep it
+	undo       func(*Model)
 }
 
 type editorDoneMsg struct{ err error }
@@ -109,6 +111,17 @@ func (m Model) openEditor() (tea.Model, tea.Cmd) {
 		name = "item.txt"
 		if m.pv.editPage || (m.pv.listID != 0 && m.pv.list.Kind == personal.KindNotes) {
 			name = "page.md"
+		}
+	}
+	if m.editing != nil {
+		s.storedText = m.editing.Text
+		s.chosen = append([]chosenMention(nil), m.chosen...)
+	} else if m.inPersonal() && m.pv.editID != 0 {
+		if item, err := m.personal.Item(m.pv.editID); err == nil {
+			s.storedText = itemEditText(item)
+			if m.pv.editPage {
+				s.storedText = m.pageEditText(item)
+			}
 		}
 	}
 	err := s.create(name, m.compose.Value())
@@ -266,10 +279,15 @@ func (m Model) Close() (kept string, err error) {
 		switch {
 		case rerr != nil:
 			kept, err = s.path, rerr
+		case s.noDraft:
+			wire, _ := mentionsForSend(text, s.chosen)
+			if strings.TrimSpace(text) == "" || text == s.storedText || wire == s.storedText {
+				s.remove()
+			} else {
+				kept = s.path
+			}
 		case !s.changed(text):
 			s.remove()
-		case s.noDraft:
-			kept = s.path
 		default:
 			if err = m.saveDraft(s.jid, text, s); err != nil {
 				kept = s.path

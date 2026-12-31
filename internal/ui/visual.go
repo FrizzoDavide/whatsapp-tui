@@ -479,7 +479,13 @@ func (m Model) finishEdit(result editDoneMsg) (tea.Model, tea.Cmd) {
 			m.notice += " · draft save failed: " + err.Error()
 		}
 	}
-	m.notice += " · your correction: " + result.text
+	s := &editorSession{}
+	if err := s.create("message.txt", result.text); err != nil {
+		s.remove()
+		m.notice = "Could not save your correction: " + err.Error() + " · " + m.notice
+	} else {
+		m.notice = s.path + " · your correction · " + m.notice
+	}
 	return m, nil
 }
 

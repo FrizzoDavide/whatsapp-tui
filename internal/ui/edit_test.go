@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +62,7 @@ func (failingEditActions) EditMessage(context.Context, messages.Message, string,
 }
 
 func TestEditFailureRestoresSubmittedCorrection(t *testing.T) {
+	tempDir(t)
 	for _, newer := range []bool{false, true} {
 		a := &fakeActions{}
 		m := editModel(t, a)
@@ -73,9 +75,15 @@ func TestEditFailureRestoresSubmittedCorrection(t *testing.T) {
 		}
 		m = drain(t, m, cmd)
 		if newer {
-			if m.editing != nil || m.compose.Value() != "new message" || !strings.Contains(m.notice, "my correction") {
+			if m.editing != nil || m.compose.Value() != "new message" || strings.Contains(m.notice, "my correction") {
 				t.Fatalf("new composition %q, edit %v, notice %q", m.compose.Value(), m.editing, m.notice)
 			}
+			path, _, _ := strings.Cut(m.notice, " · ")
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != "my correction\n" {
+				t.Fatalf("recovered correction %q, error %v", data, err)
+			}
+
 		} else if m.editing == nil || m.editing.Id != "m3" || m.compose.Value() != "my correction" {
 			t.Fatalf("restored edit %v, composition %q", m.editing, m.compose.Value())
 		}
