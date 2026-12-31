@@ -19,10 +19,6 @@ import (
 	"github.com/Srindot/whatsapp-tui/internal/personal"
 )
 
-// ctrl+g opens what's in the input box in your editor ($VISUAL, $EDITOR or
-// nvim). Saving and quitting puts the text back in the box, where enter
-// sends it; quitting without saving changes nothing.
-
 // editorSession is the text being written in the editor.
 type editorSession struct {
 	jid        string // the chat (or list) it's for

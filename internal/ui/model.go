@@ -761,9 +761,8 @@ func (m *Model) openChat(c *messages.Conversation) tea.Cmd {
 	return tea.Batch(m.dispatch("select", c.JID), m.markSeen(), save)
 }
 
-// markSeen marks the open chat read when you're looking at it: it's on
-// screen (not behind another program) and the terminal has focus. Called on open, when the chat list
-// changes (a new message arrived) and when the window gets focus back.
+// markSeen marks the open chat read when it is visible and the user has
+// interacted with the focused window.
 func (m *Model) markSeen() tea.Cmd {
 	if m.screen != screenChat || m.current == nil || m.outside || !m.focused || !m.engaged || m.privateRead || m.openedPrivately ||
 		isPersonal(m.current.JID) {
