@@ -259,3 +259,12 @@ Results (before → after):
 - [x] `dd` on a selected message deletes it for everyone, like vim (`d m`
       only for you); someone else's message, an old one, or anything in
       your own chat is deleted for you.
+
+## Your editor (2026-12-31)
+
+- [x] `ctrl+g` writes in nvim (or `$VISUAL` / `$EDITOR`): messages,
+      replies, edits, tasks and note pages; `:wq` puts the text back in the
+      box, exact member names become mentions
+- [x] yazi, mpv and the editor run beside the app instead of stopping it:
+      messages keep arriving, and closing the window with one open no
+      longer leaves the next window black
