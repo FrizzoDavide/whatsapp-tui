@@ -393,7 +393,7 @@ func (m Model) startEdit(sel messages.Message) (tea.Model, tea.Cmd) {
 		text = strings.ReplaceAll(text, match, "@"+name)
 		chosen = append(chosen, chosenMention{name: name, jid: user})
 	}
-	m.chosen, m.mention = chosen, nil
+	m.chosen, m.mention, m.typedNames = chosen, nil, false
 	m.compose.SetValue(text)
 	m.compose.CursorEnd()
 	m.mode = modeInsert
@@ -407,11 +407,19 @@ func (m Model) startEdit(sel messages.Message) (tea.Model, tea.Cmd) {
 // cancelEdit drops the edit and puts back what you were typing before.
 func (m *Model) cancelEdit() {
 	m.editing = nil
-	m.chosen, m.mention = nil, nil
+	m.chosen, m.mention, m.typedNames = nil, nil, false
 	m.compose.SetValue(m.draft)
 	m.draft = ""
 	m.fitCompose()
 	m.resize()
+}
+
+type editDoneMsg struct {
+	target     messages.Message
+	text       string
+	chosen     []chosenMention
+	typedNames bool
+	err        error
 }
 
 // saveEdit sends the edited text.
@@ -421,25 +429,58 @@ func (m Model) saveEdit(text string) (tea.Model, tea.Cmd) {
 		m.notice, m.noticeErr = "a message can't be edited to nothing; use d in visual mode to delete it", true
 		return m, nil
 	}
-	text, jids := mentionsForSend(text, m.chosen)
+	text, jids := m.composeMentions(text)
 	if ok, why := messages.CanEdit(target); !ok && text != target.Text {
 		// too late (you can be in the editor for long): keep the text here
 		m.notice, m.noticeErr = why+" · ctrl+a ctrl+c copies your text", true
 		return m, nil
 	}
-	m.editing = nil
-	m.chosen, m.mention = nil, nil
-	m.compose.SetValue(m.draft)
-	m.draft = ""
-	m.fitCompose()
-	m.resize()
+	result := editDoneMsg{target: target, text: m.compose.Value(), chosen: m.chosen, typedNames: m.typedNames}
+	m.cancelEdit()
 	if text == target.Text {
 		return m, nil // unchanged
 	}
 	a := m.actions
-	return m, m.action("Edited", func(ctx context.Context) (string, error) {
-		return "", a.EditMessage(ctx, target, text, jids)
-	})
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		result.err = a.EditMessage(ctx, target, text, jids)
+		return result
+	}
+}
+
+func (m Model) finishEdit(result editDoneMsg) (tea.Model, tea.Cmd) {
+	if result.err == nil {
+		m.notice, m.noticeErr = "Edited", false
+		return m, nil
+	}
+	m.notice, m.noticeErr = result.err.Error(), true
+	jid := result.target.ChatId
+	sameChat := m.current != nil && m.current.JID == jid
+	if sameChat && m.screen == screenChat && !m.outside && m.ed == nil && m.editing == nil &&
+		m.replyTo == nil && len(m.attachments) == 0 && m.compose.Value() == "" &&
+		(m.mode == modeNormal || m.mode == modeInsert) {
+		m.editing = &result.target
+		m.chosen, m.typedNames = result.chosen, result.typedNames
+		m.mode = modeInsert
+		m.compose.SetValue(result.text)
+		m.compose.CursorEnd()
+		m.growCompose()
+		m.fitCompose()
+		m.refreshMessages(false)
+		m.resize()
+		return m, m.compose.Focus()
+	}
+	if !sameChat && m.drafts[jid].text == "" {
+		if err := m.saveDraft(jid, result.text, nil); err == nil {
+			m.notice += " · your correction is in the chat's draft"
+			return m, nil
+		} else {
+			m.notice += " · draft save failed: " + err.Error()
+		}
+	}
+	m.notice += " · your correction: " + result.text
+	return m, nil
 }
 
 func (m *Model) cancelReply() {

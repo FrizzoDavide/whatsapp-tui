@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -48,16 +49,23 @@ func editorCommand(path string) (cmd *exec.Cmd, save func(), err error) {
 		editor = "nvim"
 	}
 	args := []string{path}
-	if name := strings.Fields(editor)[0]; filepath.Base(name) == "nvim" {
+	editor = strings.TrimSpace(editor)
+	command, arg0 := "exec "+editor, "editor"
+	name := editorExecutable.FindStringSubmatch(editor)
+	if len(name) != 0 && filepath.Base(name[1]+name[2]+name[3]) == "nvim" {
+		executable := name[1] + name[2] + name[3]
 		// lets us ask it to save when the app is stopped
 		sock := filepath.Join(filepath.Dir(path), "nvim.sock")
 		if len(sock) < maxSocketPath {
 			args = []string{"--listen", sock, path}
-			save = func() { saveNvim(name, sock, path) }
+			command, arg0 = `exec "$0"`+editor[len(name[0])-len(name[4]):], executable
+			save = func() { saveNvim(executable, sock, path) }
 		}
 	}
-	return exec.Command("sh", append([]string{"-c", "exec " + editor + ` "$@"`, "editor"}, args...)...), save, nil
+	return exec.Command("sh", append([]string{"-c", command + ` "$@"`, arg0}, args...)...), save, nil
 }
+
+var editorExecutable = regexp.MustCompile(`^(?:'([^']+)'|"([^"$\x60\\]+)"|([^[:space:]'"$\x60\\;&|<>()~*?\[]+))([[:blank:]]|$)`)
 
 // maxSocketPath is a safe limit for a unix socket's path (104 on macOS).
 const maxSocketPath = 100
@@ -171,8 +179,8 @@ func (s *editorSession) remove() {
 // applyEditor handles the editor closing.
 func (m Model) applyEditor(msg editorDoneMsg) (tea.Model, tea.Cmd) {
 	s := m.ed
-	if s == nil || errors.Is(msg.err, ErrStopping) {
-		return m, nil // stopping: Close keeps the text
+	if s == nil {
+		return m, nil
 	}
 	m.ed = nil
 	m.img.reset() // the editor drew over the screen
@@ -232,7 +240,6 @@ func (m *Model) takeText(text string) {
 		m.notice, m.noticeErr = "esc (or ctrl+s) saves the page", false
 	}
 	m.typedNames = isGroup(m.current.JID)
-	m.findTypedNames()
 }
 
 // keepForLater keeps the text of a chat that isn't open any more: as its
@@ -242,9 +249,12 @@ func (m Model) keepForLater(s *editorSession, text string) (tea.Model, tea.Cmd) 
 		m.notice, m.noticeErr = "What you wrote is in "+s.path, false
 		return m, nil
 	}
-	s.remove()
+	if err := m.saveDraft(s.jid, text, s); err != nil {
+		m.notice, m.noticeErr = fmt.Sprintf("Draft save failed: %v · your text is in %s", err, s.path), true
+		return m, nil
+	}
 	m.notice, m.noticeErr = "What you wrote is a draft in its chat", false
-	return m, m.setDraft(s.jid, text)
+	return m, nil
 }
 
 // Close keeps what was being written when the app stops; call it with the
@@ -255,64 +265,42 @@ func (m Model) Close() (kept string, err error) {
 		text, _, rerr := s.read()
 		switch {
 		case rerr != nil:
-			err = rerr
+			kept, err = s.path, rerr
 		case !s.changed(text):
 			s.remove()
 		case s.noDraft:
 			kept = s.path
 		default:
-			s.remove()
+			if err = m.saveDraft(s.jid, text, s); err != nil {
+				kept = s.path
+			}
 			if m.current != nil && m.current.JID == s.jid {
-				m.compose.SetValue(text) // saved below
-			} else if save := m.setDraft(s.jid, text); save != nil {
-				err = draftError(save())
+				return kept, err
 			}
 		}
 	}
-	if save := m.stashDraft(); save != nil {
-		err = errors.Join(err, draftError(save()))
-	}
-	return kept, err
+	return kept, errors.Join(err, m.saveOpenDraft())
 }
 
-func draftError(msg tea.Msg) error {
-	if done, ok := msg.(actionDoneMsg); ok {
-		return done.err
-	}
-	return nil
-}
-
-// ---------- names typed in the editor ----------
-
-// findTypedNames makes "@Full Name" typed in the editor a mention, as if
-// picked: the exact name of one member. It waits for the members to load.
-func (m *Model) findTypedNames() {
+func (m Model) composeMentions(text string) (string, []string) {
 	if !m.typedNames || m.current == nil {
-		return
+		return mentionsForSend(text, m.chosen)
 	}
-	members := m.members[m.current.JID]
-	if members == nil {
-		return // still loading
-	}
-	m.typedNames = false
-	picked := map[string]bool{}
-	for _, c := range m.chosen {
-		picked[c.name] = true
-	}
-	for _, mem := range typedMembers(m.compose.Value(), members) {
-		if !picked[mem.Name] {
-			m.chosen = append(m.chosen, chosenMention{name: mem.Name, jid: mem.JID})
-		}
-	}
+	return mentionsForSend(text, m.chosen, typedMembers(text, m.members[m.current.JID])...)
+}
+
+type typedMember struct {
+	messages.GroupMember
+	start, end int
 }
 
 // typedMembers are the members whose full names follow an "@" in text. A
 // name two members share says neither, and "@Hari Kumar" isn't Hari.
-func typedMembers(text string, members []messages.GroupMember) []messages.GroupMember {
-	var out []messages.GroupMember
-	seen := map[string]bool{}
+func typedMembers(text string, members []messages.GroupMember) []typedMember {
+	var out []typedMember
+	end := 0
 	for i, r := range text {
-		if r != '@' {
+		if i < end || r != '@' {
 			continue
 		}
 		if before, _ := utf8.DecodeLastRuneInString(text[:i]); i > 0 && wordRune(before) {
@@ -334,9 +322,9 @@ func typedMembers(text string, members []messages.GroupMember) []messages.GroupM
 				best, same = mem, 1
 			}
 		}
-		if best.Name != "" && same == 1 && !seen[best.Name] {
-			seen[best.Name] = true
-			out = append(out, best)
+		if best.Name != "" && same == 1 {
+			end = i + 1 + len(best.Name)
+			out = append(out, typedMember{best, i, end})
 		}
 	}
 	return out

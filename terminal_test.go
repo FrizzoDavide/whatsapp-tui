@@ -126,7 +126,6 @@ type lendEnv struct {
 	p      *tea.Program
 	screen *terminal
 	closed chan error // what Run returned
-	saved  chan struct{}
 }
 
 // script is a program that has a terminal of its own, like nvim run by the
@@ -142,7 +141,7 @@ func script(t *testing.T, body string) *exec.Cmd {
 	return cmd
 }
 
-func lendApp(t *testing.T, cmd *exec.Cmd) *lendEnv {
+func lendApp(t *testing.T, cmd *exec.Cmd, save ...func()) *lendEnv {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "wtl") // short: it holds a socket
 	if err != nil {
@@ -154,11 +153,15 @@ func lendApp(t *testing.T, cmd *exec.Cmd) *lendEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &lendEnv{t: t, closed: make(chan error, 1), saved: make(chan struct{}, 1)}
+	e := &lendEnv{t: t, closed: make(chan error, 1)}
 	out := termimg.NewOutput(srv.TTY())
 	e.screen = &terminal{in: srv.TTY(), out: out, window: srv}
 	model := lendModel{open: func() tea.Msg {
-		err := e.screen.Run(cmd, func() { e.saved <- struct{}{} })
+		var write func()
+		if len(save) != 0 {
+			write = save[0]
+		}
+		err := e.screen.Run(cmd, write)
 		e.closed <- err
 		return closedMsg{err}
 	}}
@@ -291,11 +294,25 @@ func TestProgramEndsWithNoWindow(t *testing.T) {
 
 func TestStopEndsTheProgram(t *testing.T) {
 	for name, body := range map[string]string{
-		"it ends when asked":  "echo READY; sleep 60 & wait",
+		"it ends when asked":  "echo READY; while :; do sleep 0.1; done",
 		"it has to be killed": "trap '' TERM; echo READY; while :; do sleep 0.1; done",
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := lendApp(t, script(t, body))
+			marker := filepath.Join(t.TempDir(), "saved")
+			t.Setenv("SAVE_MARKER", marker)
+			guest := script(t, `trap 'printf unsaved > "$SAVE_MARKER"' USR1
+`+body)
+			e := lendApp(t, guest, func() {
+				if guest.Process.Signal(syscall.SIGUSR1) != nil {
+					return
+				}
+				for until := time.Now().Add(time.Second); time.Now().Before(until); {
+					if data, _ := os.ReadFile(marker); string(data) == "unsaved" {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
 			w := openWindow(t, 30, 100)
 			w.wait("APP<")
 			e.p.Send(openMsg{})
@@ -309,8 +326,8 @@ func TestStopEndsTheProgram(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("still open after Stop")
 			}
-			if len(e.saved) != 1 {
-				t.Fatal("not asked to save first")
+			if data, err := os.ReadFile(marker); err != nil || string(data) != "unsaved" {
+				t.Fatalf("guest did not save its buffer before exit: %q, %v", data, err)
 			}
 			if err := e.screen.Run(exec.Command("true"), nil); !errors.Is(err, ui.ErrStopping) {
 				t.Fatalf("a program opened after Stop: %v", err)

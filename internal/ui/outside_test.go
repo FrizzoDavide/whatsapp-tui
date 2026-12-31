@@ -119,3 +119,48 @@ func TestAudioRunsOutside(t *testing.T) {
 		t.Fatalf("after a key: sent %v", got)
 	}
 }
+
+func TestStoppingYaziKeepsCoveredChatUnread(t *testing.T) {
+	fakeProgram(t, "yazi", "exit 0")
+	m, ch, _ := outsideModel(t)
+	m.runProgram = func(*exec.Cmd, func()) error { return ErrStopping }
+	m, cmds := keys(t, m, "a")
+	m, cmd := arrive(t, m, "still unread")
+	sent(ch, cmd)
+	next, cmd := m.Update(cmds[0]())
+	if got := sent(ch, cmd); len(got) != 0 || !next.(Model).outside {
+		t.Fatalf("stopping returned to the chat, commands %v", got)
+	}
+}
+
+func TestYaziAttachmentStaysWithItsChat(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.pdf")
+	if err := os.WriteFile(file, []byte("pdf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeProgram(t, "yazi", `printf '%s\n' "`+file+`" > "$2"`)
+	for _, previewsStarted := range []bool{false, true} {
+		m, _, _ := outsideModel(t)
+		m, cmds := keys(t, m, "a")
+		result := cmds[0]()
+		if previewsStarted {
+			next, load := m.Update(result)
+			m = next.(Model)
+			result = nil
+			for _, msg := range drainMsgs(load) {
+				if ready, ok := msg.(attachmentsReadyMsg); ok {
+					result = ready
+				}
+			}
+			if result == nil {
+				t.Fatal("attachments did not load")
+			}
+		}
+		m.openChat(m.chats[1])
+		next, cmd := m.Update(result)
+		m = drain(t, next.(Model), cmd)
+		if len(m.attachments) != 0 || !m.noticeErr {
+			t.Fatalf("other chat got %v, notice %q", m.attachments, m.notice)
+		}
+	}
+}

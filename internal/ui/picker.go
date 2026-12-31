@@ -18,13 +18,16 @@ import (
 var imageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true, ".bmp": true}
 
 type (
-	// pickedFilesMsg lists files chosen in yazi (or given to :attach).
+	// pickedFilesMsg lists files chosen in yazi.
 	pickedFilesMsg struct {
+		jid   string
+		tab   *stickerTab
 		paths []string
 		err   error
 	}
 	// attachmentsReadyMsg carries loaded attachments (with previews).
 	attachmentsReadyMsg struct {
+		jid  string
 		atts []*attachment
 		err  error
 	}
@@ -32,7 +35,7 @@ type (
 
 // pickFiles runs yazi as a file chooser: space selects several files,
 // enter attaches them.
-func (m Model) pickFiles() (tea.Model, tea.Cmd) {
+func (m Model) pickFiles(tab *stickerTab) (tea.Model, tea.Cmd) {
 	yazi, err := exec.LookPath("yazi")
 	if err != nil {
 		return m, func() tea.Msg {
@@ -50,6 +53,7 @@ func (m Model) pickFiles() (tea.Model, tea.Cmd) {
 		start = config.ExpandPath("~")
 	}
 	cmd := exec.Command(yazi, "--chooser-file", chooser, start)
+	jid := m.current.JID
 	run := m.runOutside(cmd, nil, func(err error) tea.Msg {
 		defer os.Remove(chooser)
 		data, rerr := os.ReadFile(chooser)
@@ -65,14 +69,14 @@ func (m Model) pickFiles() (tea.Model, tea.Cmd) {
 				paths = append(paths, line)
 			}
 		}
-		return pickedFilesMsg{paths: paths}
+		return pickedFilesMsg{jid: jid, tab: tab, paths: paths}
 	})
 	return m, run
 }
 
 // loadAttachments stats the files and renders image previews.
 func (m Model) loadAttachments(paths []string) tea.Cmd {
-	im := m.img
+	im, jid := m.img, m.current.JID
 	return func() tea.Msg {
 		var atts []*attachment
 		var errs []error
@@ -104,6 +108,6 @@ func (m Model) loadAttachments(paths []string) tea.Cmd {
 			}
 			atts = append(atts, a)
 		}
-		return attachmentsReadyMsg{atts: atts, err: errors.Join(errs...)}
+		return attachmentsReadyMsg{jid: jid, atts: atts, err: errors.Join(errs...)}
 	}
 }

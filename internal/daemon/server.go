@@ -39,6 +39,7 @@ type Server struct {
 	stamp string
 	hooks Hooks
 
+	windows sync.Mutex
 	mu      sync.Mutex
 	client  net.Conn    // attached window, nil when detached
 	size    Size        // the attached window's (or the last one's)
@@ -168,6 +169,11 @@ func (s *Server) handle(c net.Conn) {
 		return
 	}
 
+	s.windows.Lock()
+	hello := ""
+	if s.hooks.Prelude != nil {
+		hello = s.hooks.Prelude()
+	}
 	s.mu.Lock()
 	if old := s.client; old != nil {
 		if s.guest != nil {
@@ -184,10 +190,7 @@ func (s *Server) handle(c net.Conn) {
 	case s.hooks.Mouse:
 		prelude += mouseOn
 	}
-	if s.hooks.Prelude != nil {
-		prelude += s.hooks.Prelude()
-	}
-	_ = writeFrame(c, frameData, []byte(prelude))
+	_ = writeFrame(c, frameData, []byte(prelude+hello))
 	first := !s.started
 	s.started = true
 	s.mu.Unlock()
@@ -199,6 +202,8 @@ func (s *Server) handle(c net.Conn) {
 		s.hooks.Attach(size)
 	}
 
+	s.windows.Unlock()
+
 	for {
 		typ, payload, err := readFrame(r)
 		if err != nil {
@@ -209,13 +214,22 @@ func (s *Server) handle(c net.Conn) {
 			_, _ = s.ptmx.Write(payload)
 		case frameResize:
 			if size, err := decodeSize(payload); err == nil {
-				s.setSize(size)
-				if s.hooks.Resize != nil {
-					s.hooks.Resize(size)
+				s.windows.Lock()
+				s.mu.Lock()
+				active := s.client == c
+				s.mu.Unlock()
+				if active {
+					s.setSize(size)
+					if s.hooks.Resize != nil {
+						s.hooks.Resize(size)
+					}
 				}
+				s.windows.Unlock()
 			}
 		}
 	}
+	s.windows.Lock()
+	defer s.windows.Unlock()
 	s.mu.Lock()
 	gone := s.client == c
 	if gone {
@@ -252,6 +266,8 @@ func (s *Server) applySize(z Size) {
 func (s *Server) Detach() { s.dropClient(ExitDetached) }
 
 func (s *Server) dropClient(reason string) {
+	s.windows.Lock()
+	defer s.windows.Unlock()
 	s.mu.Lock()
 	c := s.client
 	s.client = nil

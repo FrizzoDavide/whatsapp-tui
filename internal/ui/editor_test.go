@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -213,6 +214,21 @@ func TestEditorMentions(t *testing.T) {
 	}
 }
 
+func TestEditorMentionsOnlyMatchedOccurrences(t *testing.T) {
+	tempDir(t)
+	m, fm, _ := mentionModel(t, groupJID)
+	fm.members = append(fm.members, messages.GroupMember{JID: "444@lid", Name: "Hari"},
+		messages.GroupMember{JID: "555@lid", Name: "Hari Kumar"})
+	fakeEditor(t, `echo "@Hari, ask @Hari Kumar or a@Hari" > "$f"`)
+	m = inEditor(t, m)
+	m, cmd := press(t, m, tea.KeyEnter)
+	drain(t, m, cmd)
+	want := "@444, ask @Hari Kumar or a@Hari|444@lid"
+	if len(fm.sent) != 1 || fm.sent[0] != want {
+		t.Fatalf("sent %q, want %q", fm.sent, want)
+	}
+}
+
 func TestEditorMentionsWaitForTheMembers(t *testing.T) {
 	tempDir(t)
 	m, fm, _ := mentionModel(t, groupJID)
@@ -239,7 +255,7 @@ func TestTypedMembers(t *testing.T) {
 	for text, want := range map[string]string{
 		"@Hari":                       "1@lid",
 		"(@Hari's idea)":              "1@lid",
-		"@Hari Shankar @Hari Shankar": "4@lid",
+		"@Hari Shankar @Hari Shankar": "4@lid,4@lid",
 		"@Hari Kumar":                 "", // there are two
 		"@Harisson":                   "",
 		"@hari":                       "",
@@ -342,7 +358,7 @@ func TestCloseKeepsWhatTheEditorSaved(t *testing.T) {
 		m, _ := keys(t, draftModel(t, store), "enter", "i", "h", "i")
 		m, _ = openIn(t, m)
 		if told {
-			next, _ := m.Update(outsideDoneMsg{editorDoneMsg{ErrStopping}})
+			next, _ := m.Update(outsideDoneMsg{msg: editorDoneMsg{ErrStopping}, err: ErrStopping})
 			m = next.(Model)
 		}
 		kept, err := m.Close()
@@ -370,6 +386,56 @@ func TestCloseKeepsWhatTheEditorSaved(t *testing.T) {
 	}
 }
 
+type failingDraftStore struct {
+	*fakeDrafts
+	fail bool
+}
+
+func (s *failingDraftStore) SaveDraft(jid, text string) error {
+	if s.fail {
+		return errors.New("disk full")
+	}
+	return s.fakeDrafts.SaveDraft(jid, text)
+}
+
+func TestEditorDraftFileSurvivesFailedSave(t *testing.T) {
+	for _, path := range []string{"chat switch", "shutdown in chat", "shutdown after switch"} {
+		t.Run(path, func(t *testing.T) {
+			tmp := tempDir(t)
+			fakeEditor(t, `echo "keep my words" > "$f"`)
+			drafts := &fakeDrafts{saved: map[string]string{}}
+			store := &failingDraftStore{fakeDrafts: drafts, fail: true}
+			m, _ := keys(t, draftModel(t, drafts), "enter", "i")
+			m.draftStore = store
+			m, done := openIn(t, m)
+			file := m.ed.path
+			if path != "shutdown in chat" {
+				m.openChat(m.chats[1])
+			}
+			if path == "chat switch" {
+				next, cmd := m.Update(done)
+				m = drain(t, next.(Model), cmd)
+				if !strings.Contains(m.notice, file) || !m.noticeErr {
+					t.Fatalf("notice %q does not report failed save and file %q", m.notice, file)
+				}
+			} else if kept, err := m.Close(); err == nil || kept != file {
+				t.Fatalf("Close kept %q, error %v", kept, err)
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != "keep my words\n" {
+				t.Fatalf("editor file contains %q, error %v", data, err)
+			}
+			if path == "chat switch" {
+				m.openChat(m.chats[0])
+			}
+			store.fail = false
+			if kept, err := m.Close(); kept != "" || err != nil || drafts.saved["1@s.whatsapp.net"] != "keep my words" {
+				t.Fatalf("retry kept %q, error %v, drafts %v", kept, err, drafts.saved)
+			}
+			noFilesLeft(t, tmp)
+		})
+	}
+}
+
 func TestCloseSavesTheBox(t *testing.T) {
 	store := &fakeDrafts{saved: map[string]string{}}
 	m, _ := keys(t, draftModel(t, store), "enter", "i", "o", "k")
@@ -389,7 +455,7 @@ func TestStoppedNvimSavesFirst(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	t.Setenv("TMPDIR", dir)
-	t.Setenv("VISUAL", "nvim --headless --clean")
+	t.Setenv("VISUAL", "'nvim' --headless --clean")
 	s := &editorSession{}
 	if err := s.create("message.txt", "hello"); err != nil {
 		t.Fatal(err)

@@ -205,7 +205,7 @@ func (m *Model) openPersonal(c *messages.Conversation) tea.Cmd {
 	m.screen, m.focus = screenChat, paneMessages
 	m.current = c
 	m.msgs, m.pins, m.pinIdx, m.search, m.replyTo, m.editing = nil, nil, 0, nil, nil, nil
-	m.attachments, m.mention, m.chosen = nil, nil, nil
+	m.attachments, m.mention, m.chosen, m.typedNames = nil, nil, nil, false
 	if m.mode == modeVisual {
 		m.mode = modeNormal
 	}

@@ -125,7 +125,7 @@ type Model struct {
 	outside    bool                          // another program has the terminal
 	ed         *editorSession                // the text open in your editor, if any
 
-	drafts      map[string]string // chat JID -> what you were writing there
+	drafts      map[string]draft // chat JID -> what you were writing there
 	draftStore  DraftStore
 	triage      Triager
 	scheduler   Scheduler
@@ -183,7 +183,7 @@ type Model struct {
 	members   map[string][]messages.GroupMember // per group; nil entry = loading
 	chosen    []chosenMention                   // members picked into the message being written
 
-	typedNames bool // the box may have @names typed in the editor (see findTypedNames)
+	typedNames bool // the box may have @names typed in the editor (see composeMentions)
 
 	privacy         Privacy
 	privacyChecked  bool
@@ -317,7 +317,7 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		notifyMode:  opts.Notifications,
 		detach:      opts.Detach,
 		runProgram:  opts.Run,
-		drafts:      map[string]string{},
+		drafts:      map[string]draft{},
 		draftStore:  opts.Drafts,
 		triage:      opts.Triage,
 		scheduler:   opts.Scheduler,
@@ -348,7 +348,9 @@ func New(commands chan<- messages.Command, initial []*messages.Conversation, opt
 		m.clip = systemClipboard{}
 	}
 	if m.draftStore != nil {
-		m.drafts = m.draftStore.Drafts()
+		for jid, text := range m.draftStore.Drafts() {
+			m.drafts[jid] = draft{text: text}
+		}
 	}
 	if m.scheduler != nil {
 		m.scheduled = m.scheduler.ScheduledItems()
@@ -819,7 +821,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var seen tea.Cmd
 	switch msg := msg.(type) {
 	case outsideDoneMsg:
-		return m.backFromOutside(msg.msg)
+		return m.backFromOutside(msg)
 	case tea.KeyMsg, tea.MouseMsg:
 		if m.outside {
 			return m, nil // typed just before the program took over
@@ -970,7 +972,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.members[msg.chat] = msg.members
 		}
-		m.findTypedNames()
 		m.resize()
 		return m, nil
 	case recentMediaMsg:
@@ -990,21 +991,28 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(msg.paths) == 0 {
 			return m, nil // nothing chosen
 		}
+		if m.screen != screenChat || m.current == nil || m.current.JID != msg.jid {
+			m.notice, m.noticeErr = "Chat changed; file selection discarded", true
+			return m, nil
+		}
 		m.lastPickDir = filepath.Dir(msg.paths[0])
-		if m.stk != nil { // "n" in the sticker tray: make stickers/GIFs
-			tab := m.stk.newFor
+		if msg.tab != nil {
 			m.stk = nil
 			m.notice, m.noticeErr = "Converting…", false
-			return m, m.sendNewFromFiles(msg.paths, tab)
+			return m, m.sendNewFromFiles(msg.paths, *msg.tab)
 		}
 		return m, m.loadAttachments(msg.paths)
 	case editorDoneMsg:
 		return m.applyEditor(msg)
 	case attachmentsReadyMsg:
+		if m.screen != screenChat || m.current == nil || m.current.JID != msg.jid {
+			m.notice, m.noticeErr = "Chat changed; attachments discarded", true
+			return m, nil
+		}
 		if msg.err != nil {
 			m.notice, m.noticeErr = msg.err.Error(), true
 		}
-		if len(msg.atts) > 0 && m.current != nil {
+		if len(msg.atts) > 0 {
 			m.addAttachments(msg.atts...)
 			if msg.err == nil {
 				m.notice = ""
@@ -1031,6 +1039,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice, m.noticeErr = "Sent", false
 		}
 		return m, nil
+	case editDoneMsg:
+		return m.finishEdit(msg)
 	case actionDoneMsg:
 		m.downloadDone()
 		if msg.err != nil {
@@ -1530,7 +1540,7 @@ func (m Model) handleMessagesPane(key string) (tea.Model, tea.Cmd) {
 		m.mode = modeInsert
 		return m, tea.Batch(m.compose.Focus(), m.paste())
 	case "a": // attach
-		return m.pickFiles()
+		return m.pickFiles(nil)
 	case "s": // stickers & GIFs
 		return m, m.openStickers()
 	case "v":
@@ -1634,10 +1644,10 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.notice, m.noticeErr = "replies aren't available", true
 				return m, nil
 			}
-			text, jids := mentionsForSend(text, m.chosen)
+			text, jids := m.composeMentions(text)
 			a, chat, quoted := m.actions, m.current.JID, *m.replyTo
 			m.compose.SetValue("")
-			m.chosen, m.mention = nil, nil
+			m.chosen, m.mention, m.typedNames = nil, nil, false
 			m.cancelReply()
 			m.fitCompose()
 			m.vp.GotoBottom()
@@ -1651,6 +1661,7 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			cmd := m.sendAttachments(text)
+			m.typedNames = false
 			m.compose.SetValue("")
 			m.fitCompose()
 			m.clearAttachments()
@@ -1663,9 +1674,9 @@ func (m Model) handleInsert(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if text == "" {
 			return m, nil
 		}
-		text, jids := mentionsForSend(text, m.chosen)
+		text, jids := m.composeMentions(text)
 		m.compose.SetValue("")
-		m.chosen, m.mention = nil, nil
+		m.chosen, m.mention, m.typedNames = nil, nil, false
 		m.fitCompose()
 		m.vp.GotoBottom()
 		if (len(jids) > 0 || (isGroup(m.current.JID) && messages.HasMentionAll(text))) && m.mentioner != nil {
@@ -1764,7 +1775,7 @@ func (m Model) runCommand(line string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if len(fields) == 1 {
-			return m.pickFiles()
+			return m.pickFiles(nil)
 		}
 		// one path with spaces, or several paths
 		paths := fields[1:]

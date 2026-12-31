@@ -148,7 +148,7 @@ func (m *Model) handleMentionKey(key string) (ok bool) {
 
 // mentionsForSend turns picked "@Name"s still in text into WhatsApp
 // mentions: the text gets "@<number>" and the JIDs are returned.
-func mentionsForSend(text string, chosen []chosenMention) (string, []string) {
+func mentionsForSend(text string, chosen []chosenMention, typed ...typedMember) (string, []string) {
 	// longest names first, so "@Hari Shankar" wins over "@Hari"
 	sorted := append([]chosenMention(nil), chosen...)
 	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].name) > len(sorted[j].name) })
@@ -160,13 +160,53 @@ func mentionsForSend(text string, chosen []chosenMention) (string, []string) {
 			continue // deleted after picking
 		}
 		user := strings.Split(c.jid, "@")[0]
+		typed = shiftTypedMentions(text, tag, "@"+user, typed)
 		text = strings.ReplaceAll(text, tag, "@"+user)
 		if !seen[c.jid] {
 			seen[c.jid] = true
 			jids = append(jids, c.jid)
 		}
 	}
-	return text, jids
+	if len(typed) == 0 {
+		return text, jids
+	}
+	var out strings.Builder
+	var typedJIDs []string
+	end := 0
+	for _, match := range typed {
+		out.WriteString(text[end:match.start])
+		out.WriteString("@" + strings.Split(match.JID, "@")[0])
+		end = match.end
+		if !seen[match.JID] {
+			typedJIDs = append(typedJIDs, match.JID)
+			seen[match.JID] = true
+		}
+	}
+	out.WriteString(text[end:])
+	return out.String(), append(typedJIDs, jids...)
+}
+
+func shiftTypedMentions(text, tag, replacement string, typed []typedMember) []typedMember {
+	if len(typed) == 0 {
+		return nil
+	}
+	out := typed[:0]
+	offset, change := 0, 0
+	for part := range strings.SplitSeq(text, tag) {
+		boundary := offset + len(part)
+		for len(typed) > 0 && typed[0].start < boundary+len(tag) {
+			match := typed[0]
+			typed = typed[1:]
+			if match.end <= boundary {
+				match.start += change
+				match.end += change
+				out = append(out, match)
+			}
+		}
+		offset = boundary + len(tag)
+		change += len(replacement) - len(tag)
+	}
+	return out
 }
 
 func (m Model) mentionPickerRows() int {

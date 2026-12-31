@@ -138,3 +138,46 @@ func TestServerAttachTakeoverDetach(t *testing.T) {
 		t.Fatalf("events %s", got)
 	}
 }
+
+func TestReplacementWaitsForPreviousDetach(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortDir(t))
+	srv, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	started, release, attached := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	var firstDetach sync.Once
+	srv.Serve(Hooks{
+		Detach: func() { firstDetach.Do(func() { close(started); <-release }) },
+		Attach: func(Size) { close(attached) },
+	})
+	a := dial(t, Stamp())
+	a.next(frameOK, "")
+	_ = writeFrame(a.conn, frameResize, Size{Rows: 30, Cols: 100}.encode())
+	srv.WaitFirst()
+	a.conn.Close()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first window did not detach")
+	}
+	b := dial(t, Stamp())
+	defer b.conn.Close()
+	b.next(frameOK, "")
+	_ = writeFrame(b.conn, frameResize, Size{Rows: 30, Cols: 100}.encode())
+	select {
+	case <-attached:
+		t.Fatal("replacement attached before the previous detach finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case <-attached:
+	case <-time.After(time.Second):
+		t.Fatal("replacement never attached")
+	}
+}
